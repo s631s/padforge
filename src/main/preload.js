@@ -19,8 +19,6 @@ contextBridge.exposeInMainWorld('api', {
   openBackup: invoke('backup:open'),
   openBackupFolder: invoke('backup:folder'),
   saveDiagnostics: invoke('diag:save'),
-  pickOcTool: invoke('oc:pickTool'),
-  launchOcTool: invoke('oc:launch'),
   ocStatus: invoke('oc:status'),
   applyRate: invoke('oc:apply'),
   revertRate: invoke('oc:revert'),

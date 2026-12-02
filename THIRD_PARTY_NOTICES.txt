@@ -40,8 +40,24 @@ shipped next to the program as LICENSE.electron.txt and LICENSES.chromium.html.
 Reference only (no code included)
 
 The input and output report layouts follow the public Linux kernel
-hid-playstation driver. hidusbf (USB polling-rate driver by SweetLow) is not
-included; users download it separately.
+hid-playstation driver.
+
+------------------------------------------------------------------------------
+hidusbf NoPatch driver (included)
+https://github.com/LordOfMice/hidusbf
+
+Copyright 2004-2025 SweetLow.
+
+SweetLow's official Setup.exe states: "This software (hidusbf) written by
+SweetLow in 2004 and distributed as Public Domain binaries." PadForge
+redistributes that public-domain driver. The copy in this app is only the
+Memory Integrity compatible NoPatch build (amd64_as/hidusbf.sys) plus
+HIDUSBF_AS.INF. The patching builds are not included. SHA-256 sums are checked
+before installation. See third_party/hidusbf/NOTICE.txt.
+
+Drivers for Windows 8.1 and newer are signed by Battle Beaver Customs
+(https://www.battlebeavercustoms.com/). PadForge is not affiliated with
+SweetLow or Battle Beaver Customs.
 
 DualSense and PlayStation are trademarks of Sony Interactive Entertainment Inc.
 PadForge is not affiliated with or endorsed by Sony Interactive Entertainment.

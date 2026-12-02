@@ -157,25 +157,19 @@
         <div class="card-head"><h2>Overclock over USB</h2><span class="pill" id="ocState">Checking…</span></div>
         <div class="oc-ok" id="ocOk" hidden>
           <div><b id="ocOkTitle">Your controller is already at your target rate.</b>
-          <span>There's nothing to download or install. The overclock steps are only for controllers stuck at a lower rate.</span></div>
+          <span>Nothing to change. The note below is only if you want a different rate.</span></div>
           <button class="btn sm ghost" id="ocShowSteps">Show steps anyway</button>
         </div>
-        <div id="ocSteps">
-        <p class="muted">A stock DualSense reports about 250 times a second over USB. The Edge is often already near 1000. Raising the rate uses <b>hidusbf</b> by SweetLow, the same USB filter driver controller guides use (recent builds are signed with help from Battle Beaver Customs). It is not controller firmware. PadForge can apply 125–1000 Hz itself after you approve an administrator prompt, and only on your DualSense.</p>
+        <p class="muted">A stock DualSense reports about 250 times a second over USB. The Edge is often already near 1000. Pick a rate and click <b>Apply this rate</b>. PadForge includes the signed hidusbf NoPatch driver (SweetLow; signed with help from Battle Beaver Customs). One administrator prompt installs it if needed, sets the rate on your DualSense only, and restarts the controller. It is not controller firmware, and Memory Integrity stays on.</p>
         <div class="target-row"><span>Target rate</span>
           <select id="target"><option value="125">125 Hz</option><option value="250">250 Hz</option><option value="500">500 Hz</option><option value="1000" selected>1000 Hz</option><option value="2000">2000 Hz</option><option value="4000">4000 Hz</option><option value="8000">8000 Hz</option></select></div>
         <div class="btn-row">
           <button class="btn primary sm" id="ocApply" data-icon="bolt">Apply this rate</button>
           <button class="btn sm" id="ocRevert" data-icon="reset">Revert to default</button>
         </div>
-        <p class="hint">Apply and Revert ask Windows for administrator approval. PadForge installs hidusbf's <b>NoPatch</b> driver only if it is not already installed, then sets the polling interval on your DualSense USB device and restarts that device. Other USB devices are left alone. Rates above 1000 Hz need a different driver that patches Windows, and the Edge usually cannot produce new data that fast, so PadForge will not apply them. Confirm the result on the <b>Test</b> tab after you replug the USB-C cable.</p>
-        <ol class="steps">
-          <li><div><b>Download hidusbf</b> and unzip it to a permanent folder.</div><button class="btn sm" id="getTool" data-icon="external">Open download page</button></li>
-          <li><div><b>Point PadForge at Setup.exe</b> from that folder. <span class="muted path" id="toolPath"></span></div><button class="btn sm" id="pickTool" data-icon="folder">Locate Setup.exe</button></li>
-          <li><div><b>Or do it by hand</b> in Setup.exe. Approve the admin prompt, tick <i>Show all devices</i>, select your DualSense (VID <code>054C</code>), tick <i>Filter on device</i>, choose the rate, then click <i>Install service</i> and <i>Restart</i>.</div><button class="btn sm" id="launchTool" data-icon="play" disabled>Open overclock tool</button></li>
-          <li><div><b>Replug the controller</b>, then run the benchmark above to confirm the new rate.</div></li>
-        </ol>
-        <p class="hint">Windows Memory Integrity can block unsigned drivers; hidusbf's readme explains the options. Overclocking only affects USB, and you can undo it from the same tool.</p>
+        <p class="hint">You should not need to unplug the USB-C cable. If the <b>Test</b> tab still shows the old rate afterward, unplug it once and plug it back in. Rates above 1000 Hz are refused: they need a different driver that patches Windows, and the Edge usually cannot produce new data that fast.</p>
+        <div id="ocSteps">
+        <p class="hint">Apply only changes your DualSense or DualSense Edge. Other USB devices are left alone. Revert to default removes the filter from the controller. The driver service stays installed so a mouse or another device that already uses it is not broken.</p>
         </div>
       </div>
 

@@ -1,0 +1,21 @@
+hidusbf NoPatch driver
+https://github.com/LordOfMice/hidusbf
+
+Copyright 2004-2025 SweetLow.
+
+SweetLow's official Setup.exe states: "This software (hidusbf) written by
+SweetLow in 2004 and distributed as Public Domain binaries." PadForge
+redistributes that public-domain driver under the same terms.
+
+Included files, and only these files:
+  HIDUSBF_AS.INF
+  amd64_as/hidusbf.sys   (the AMD64_AS\NoPatch build from the official zip)
+
+This is the Memory Integrity compatible build. It does not patch Windows USB
+host drivers. The patching builds are not included. PadForge does not modify
+the driver file. SHA256SUMS is checked before installation.
+
+Drivers for Windows 8.1 and newer are signed by Battle Beaver Customs
+(https://www.battlebeavercustoms.com/). Earlier signatures were arranged by
+Jeshua Starr Scully with help from people on overclock.net. PadForge is not
+affiliated with SweetLow or Battle Beaver Customs.

@@ -643,8 +643,6 @@ function renderBench() {
   };
 }
 
-let toolPath = store.get('ocTool', null);
-function renderTool() { $('#toolPath').textContent = toolPath || ''; $('#launchTool').disabled = !toolPath; }
 async function refreshOc() {
   const s = await api.ocStatus();
   S.ocDriver = s;
@@ -718,7 +716,7 @@ async function applyRate() {
     await alertDialog({
       title: 'PadForge will not set that rate',
       message: `${hz} Hz is above 1000 Hz. A DualSense on USB is a full-speed device, and 1000 reports a second is the top PadForge will request.`,
-      detail: 'Going faster needs hidusbf’s patching driver, which changes Windows USB drivers in memory and usually requires Memory Integrity to be off. The Edge rarely produces new data faster than 1000 Hz. Use Setup.exe yourself if you accept that. Check the Test tab either way.',
+      detail: 'Going faster needs a different driver that patches Windows USB drivers in memory and usually requires Memory Integrity to be off. PadForge does not do that. The Edge rarely produces new data faster than 1000 Hz. Check the Test tab for the rate you actually have.',
     });
     return;
   }
@@ -728,17 +726,17 @@ async function applyRate() {
     title: `Set the USB rate to ${hz} Hz?`,
     confirmText: 'Ask for administrator approval',
     message: `PadForge will ask Windows for administrator permission, then set this controller's USB polling interval to ${ms} ms (${hz} reports a second on full-speed USB).`,
-    detail: 'If hidusbf is not installed yet, PadForge installs the NoPatch build from the folder you chose. That build does not patch Windows USB drivers and does not change controller firmware. Only your DualSense is attached to the filter. Revert to default puts the interval back. Unplug and replug the USB-C cable, then read the Test tab.',
+    detail: 'PadForge includes the signed NoPatch driver. This installs it only if Windows does not already have it, sets the rate, and restarts the controller. It does not patch Windows, does not turn off Memory Integrity, and does not change controller firmware. Only your DualSense is affected.',
   }))) return;
   const pid = ctl.dev?.productId ?? 0x0df2;
   ctl.hold = true;
   let result;
   try {
     if (ctl.connected) { try { await ctl.release(); } catch (e) { log('warn', `Release before overclock failed: ${e.message}`); } }
-    result = await api.applyRate({ hz, pid, driverExe: toolPath || '' });
+    result = await api.applyRate({ hz, pid });
   } finally { ctl.hold = false; }
   log(result.ok ? 'info' : 'warn', `Apply ${hz} Hz: ${result.message}`);
-  if (result.ok) toast('Rate requested. Replug the USB-C cable, then check the Test tab.', 'success', 6000);
+  if (result.ok) toast('Rate set. Check the Test tab.', 'success', 6000);
   else toast(result.message, 'error', 7000);
   await alertDialog({ title: result.ok ? 'Polling rate requested' : 'Polling rate was not changed', message: result.message });
   setTimeout(() => ctl.connect(false).catch(() => {}), 1200);
@@ -756,7 +754,7 @@ async function revertRate() {
     title: 'Revert to the controller’s own rate?',
     confirmText: 'Ask for administrator approval',
     message: 'PadForge will remove the hidusbf filter from your DualSense USB device and delete the polling interval it set.',
-    detail: 'The driver service stays installed, in case another device uses it. Controller firmware is not changed. Unplug and replug the USB-C cable, then check the Test tab. To uninstall the driver completely, use How to remove under Fresh start.',
+    detail: 'The driver service stays installed, in case another device uses it. Controller firmware is not changed. PadForge restarts the controller. Open the Test tab afterward.',
   }))) return;
   const pid = ctl.dev?.productId ?? 0x0df2;
   ctl.hold = true;
@@ -766,7 +764,7 @@ async function revertRate() {
     result = await api.revertRate({ pid });
   } finally { ctl.hold = false; }
   log(result.ok ? 'info' : 'warn', `Revert rate: ${result.message}`);
-  toast(result.ok ? 'Reverted. Replug the USB-C cable.' : result.message, result.ok ? 'success' : 'error', 6000);
+  toast(result.ok ? 'Reverted. Check the Test tab.' : result.message, result.ok ? 'success' : 'error', 6000);
   await alertDialog({ title: result.ok ? 'Controller set back to its own rate' : 'Nothing was reverted', message: result.message });
   setTimeout(() => ctl.connect(false).catch(() => {}), 1200);
 }
@@ -783,7 +781,7 @@ async function scanConflicts() {
   const svc = r.services;
   if (svc.hidusbf !== 'not-installed') {
     items.push({ kind: 'warn', title: `USB overclock driver (hidusbf) is ${svc.hidusbf === 'running' ? 'active' : 'installed'}`,
-      text: 'An overclock from PadForge or another tool is set up on this PC. To go back to the stock rate, remove it with its own uninstaller.',
+      text: 'An overclock from PadForge or another tool is set up on this PC. Revert to default on this page puts your controller back to its own rate.',
       button: '<button class="btn sm" data-fresh="driver">How to remove</button>' });
   } else items.push({ kind: 'ok', title: 'No USB overclock driver installed', text: 'Your controller runs at its stock polling rate.' });
   for (const a of r.apps) {
@@ -804,24 +802,9 @@ async function scanConflicts() {
 
 function showDriverRemoval() {
   const body = document.createElement('div');
-  body.innerHTML = `<p>PadForge doesn't remove drivers itself, because doing it wrong can stop USB devices from working. hidusbf's own tool removes it safely:</p>
-    <ol class="steps">
-      <li><div>Open the hidusbf tool (<b>Setup.exe</b>) and approve the admin prompt.</div><button class="btn sm" data-x="open">${toolPath ? 'Open tool' : 'Locate Setup.exe'}</button></li>
-      <li><div>Select your controller, untick <i>Filter on device</i> (or set the rate back to default).</div></li>
-      <li><div>Click <i>Uninstall service</i>, then <i>Restart</i>, so no other device stays overclocked.</div></li>
-      <li><div>Replug the controller and click <b>Check again</b>. The polling rate should read about 250 Hz.</div></li>
-    </ol>
-    <p class="muted">Don't have the tool anymore? <a class="link" data-x="download">Download hidusbf</a> again and use its uninstaller.</p>`;
-  body.addEventListener('click', async e => {
-    const x = e.target.closest('[data-x]')?.dataset.x;
-    if (x === 'download') api.openLink('hidusbf');
-    if (x === 'open') {
-      if (!toolPath) { const p = await api.pickOcTool(); if (!p) return; toolPath = p; store.set('ocTool', p); renderTool(); e.target.closest('button').textContent = 'Open tool'; }
-      const r = await api.launchOcTool(toolPath);
-      if (r) toast(r, 'error');
-    }
-  });
-  openModal({ title: 'Remove the overclock driver', body, actions: [{ text: 'Done', value: true, role: 'confirm', kind: 'primary' }], onClose: () => scanConflicts() });
+  body.innerHTML = `<p>Click <b>Revert to default</b> on this page and approve the administrator prompt. PadForge removes the filter from your DualSense and restarts it. The driver service stays installed so another device that already uses it is not broken.</p>
+    <p class="muted">That puts the controller back to its own rate. It does not uninstall the driver from Windows, and it does not change controller firmware. Then open the Test tab.</p>`;
+  openModal({ title: 'Remove the overclock from this controller', body, actions: [{ text: 'Done', value: true, role: 'confirm', kind: 'primary' }], onClose: () => scanConflicts() });
 }
 
 function resetEverything() {
@@ -829,7 +812,7 @@ function resetEverything() {
   const body = document.createElement('div');
   body.innerHTML = `<p>Choose what to reset. This can't be undone, except controller profiles, which are backed up first.</p>
     <div class="opt-list">
-      <label class="opt-check"><input type="checkbox" id="rsSettings" checked><span><b>PadForge settings</b><small>Benchmark results and baseline, the overclock tool location and target rate.</small></span></label>
+      <label class="opt-check"><input type="checkbox" id="rsSettings" checked><span><b>PadForge settings</b><small>Benchmark results, baseline, and target rate.</small></span></label>
       <label class="opt-check"><input type="checkbox" id="rsPresets"><span><b>Presets saved on this PC</b><small>Deletes every saved preset. Preset files you exported are not touched.</small></span></label>
       <label class="opt-check${profilesOk ? '' : ' disabled'}"><input type="checkbox" id="rsProfiles" ${profilesOk ? '' : 'disabled'}><span><b>Controller profiles back to default</b><small>${profilesOk
         ? 'Every used slot gets default buttons, linear sticks and the full trigger range. Names are kept. All four slots are backed up first.'
@@ -847,10 +830,10 @@ async function doReset({ settings, presets, profiles }) {
   const done = [];
   if (settings) {
     ['bench', 'benchBase', 'ocTool', 'target'].forEach(k => store.del(k));
-    S.bench = null; S.benchBase = null; toolPath = null;
+    S.bench = null; S.benchBase = null;
     $('#target').value = '1000';
     meter.reset();
-    renderBench(); renderTool();
+    renderBench();
     S.settings = await api.updateSettings({ closeToTray: true, openAtLogin: false, toldTray: false });
     renderTest();
     done.push('PadForge settings');
@@ -890,7 +873,7 @@ async function renderAbout() {
     <ul class="credits">
       <li>Profiles are stored on the controller itself, so they work on PS5, PC and anywhere else, even when PadForge is closed.</li>
       <li>DualSense Edge profile format reverse-engineered by <a class="link" data-link="protocol">steffalon/dualsense-edge-profile-web-application</a> (MIT license).</li>
-      <li>USB overclocking uses <a class="link" data-link="hidusbf">hidusbf</a> by SweetLow, which you download separately.</li>
+      <li>USB overclocking uses the included <a class="link" data-link="hidusbf">hidusbf</a> NoPatch driver by SweetLow (public domain). Recent builds are signed with help from Battle Beaver Customs.</li>
       <li>PadForge is an independent tool, not affiliated with or endorsed by Sony Interactive Entertainment. DualSense and PlayStation are trademarks of Sony Interactive Entertainment Inc.</li>
     </ul>
     <div class="btn-row"><button class="btn sm" id="diag">${icon('file', 15)}<span>Export diagnostics…</span></button>
@@ -982,9 +965,6 @@ $('#benchRun').onclick = runBenchmark;
 $('#scanConflicts').onclick = scanConflicts;
 $('#resetAllData').onclick = resetEverything;
 $('#conflictList').addEventListener('click', e => { if (e.target.closest('[data-fresh=driver]')) showDriverRemoval(); });
-$('#getTool').onclick = () => api.openLink('hidusbf');
-$('#pickTool').onclick = async () => { const p = await api.pickOcTool(); if (p) { toolPath = p; store.set('ocTool', p); renderTool(); } };
-$('#launchTool').onclick = async () => { const r = await api.launchOcTool(toolPath); if (r) toast(r, 'error'); };
 $('#target').onchange = e => { store.set('target', Number(e.target.value)); S.ocAtTarget = null; renderOcGuide(); };
 $('#ocApply').onclick = () => applyRate();
 $('#ocRevert').onclick = () => revertRate();
@@ -1036,7 +1016,7 @@ $('#pname').addEventListener('change', () => { S.work.label = Edge.sanitizeLabel
   history.reset(S.baseline);
   await loadPresets();
   renderEditor(); renderSlots(); renderStatus(); renderBanner(); renderDevice();
-  renderBench(); renderBenchButton(); renderTool(); renderAbout(); refreshOc();
+  renderBench(); renderBenchButton(); renderAbout(); refreshOc();
   try { await ctl.connect(false); } catch (e) { msg(e.message, 'bad'); }
   if (SELFTEST) runSelfTest({ S, ctl, meter, mock, api, Edge, showView });
 })();

@@ -21,7 +21,8 @@
 2. Download **`PadForge-1.4.0-Portable.exe`** to run it without installing, or **`PadForge-Setup-1.4.0.exe`** to add Start menu and desktop shortcuts.
 3. Double-click it. Windows SmartScreen will say *"Windows protected your PC"* because the app isn't code-signed; click **More info → Run anyway**.
 4. Plug the controller into a USB-C port with a data cable (not a charge-only cable). PadForge connects on its own.
-5. Closing the window leaves PadForge in the system tray. Profiles already stored on the controller keep working if you quit. Use the tray icon to open it again, or **Quit** on that menu to exit. **Test → Start PadForge when Windows starts** turns on sign-in launch. That checkbox does not need administrator approval.
+5. To raise the polling rate: open **Overclock**, leave the target at **1000 Hz**, click **Apply this rate**, and approve the administrator prompt. PadForge restarts the controller. Open **Test** and read the rate. Unplug the USB-C cable only if that number did not change.
+6. Closing the window leaves PadForge in the system tray. Profiles already stored on the controller keep working if you quit. Use the tray icon to open it again, or **Quit** on that menu to exit. **Test → Start PadForge when Windows starts** turns on sign-in launch. That checkbox does not need administrator approval.
 
 Requires Windows 10 or 11 (64-bit).
 
@@ -50,13 +51,13 @@ Requires Windows 10 or 11 (64-bit).
 ### Overclock: measure and raise the USB polling rate
 - Live polling rate measured two ways: reports received by your PC, and fresh data according to the controller's own clock. The second number reveals overclocks that only repeat old data.
 - At 1000 Hz or more, a **Full speed** badge and a ⚡ rate in the header show the measured speed. It uses the lower of the two numbers, so it never overstates.
-- **Apply this rate** sets 125, 250, 500 or 1000 Hz. PadForge asks Windows for administrator approval, then uses [hidusbf](https://github.com/LordOfMice/hidusbf) (SweetLow; recent builds are signed with help from Battle Beaver Customs). It installs the **NoPatch** driver only when that service is not already there, attaches it only to your DualSense or DualSense Edge, writes the USB polling interval, and restarts that USB device. It does not change controller firmware and it does not touch other USB devices.
-- **Revert to default** removes that filter and the interval from your controller. The driver service stays installed so another device is not broken. Full removal is still **Fresh start → How to remove**.
-- You download hidusbf yourself and point PadForge at `Setup.exe`. PadForge does not download the driver. Rates above 1000 Hz are not applied: they need hidusbf's patching driver, which rewrites Windows USB drivers in memory and usually requires Memory Integrity to be off, and the Edge rarely produces new stick data faster than 1000 Hz. Setup.exe remains available if you accept that yourself.
-- After Apply or Revert, unplug the USB-C cable, plug it back in, and read the **Test** tab.
+- **Apply this rate** is the whole overclock. Pick 125, 250, 500 or 1000 Hz and click it. Windows asks for administrator approval once. PadForge then installs the included [hidusbf](https://github.com/LordOfMice/hidusbf) NoPatch driver if it is not already installed, attaches it only to your DualSense or DualSense Edge, sets the USB polling interval, and restarts that USB device. You do not download anything else, and you do not locate a separate program. The driver is SweetLow's public-domain NoPatch build, the one that works with Memory Integrity left on. Recent builds are signed with help from Battle Beaver Customs. It is not controller firmware, and it does not touch other USB devices.
+- **Revert to default** removes that filter and the interval from your controller, then restarts it. The driver service stays installed so another device is not broken.
+- Rates above 1000 Hz are refused. They need a different driver that patches Windows USB drivers in memory, and the Edge rarely produces new data faster than 1000 Hz.
+- PadForge restarts the controller for you. Open the **Test** tab. Unplug the USB-C cable only if that screen still shows the old rate.
 - **Fresh start:**
   - Finds leftovers and conflicts on your PC: an old overclock driver, apps that grab the controller (DSX, DS4Windows, reWASD, Steam) and HidHide.
-  - Walks you through removing an old overclock safely.
+  - **How to remove** points at **Revert to default**, which takes the overclock off this controller.
   - **Reset everything** wipes PadForge's settings and presets and puts the controller's profiles back to default. The profiles are backed up first.
 
 <p align="center"><img src="docs/screenshots/overclock.png" alt="Polling rate and benchmark" width="900"></p>
@@ -87,7 +88,7 @@ Model, connection, battery, firmware version, a vibration test, and a live teste
 | The picture changed but the game did not | Click **Write to controller**. Then press **Fn** and the slot's face button. Open **Test** and confirm a feature report was sent (for example `out feature 0x60`). If report 0x73 failed, click **Connect** again so PadForge can open the interface that stores profiles. |
 | Can't edit profiles | Profiles need a **DualSense Edge** on **USB**. A regular DualSense or a Bluetooth connection can't store them. |
 | Picked 2000/4000/8000 Hz but it stays at 1000 Hz | PadForge will not apply those rates. 1000 Hz is the full-speed USB ceiling it will set, and the Edge usually has no newer data to send above that. Use **Revert to default** to go back, and the **Test** tab to see the real minimum, average and maximum. |
-| Apply did nothing | Approve the administrator prompt. Locate `Setup.exe` from the hidusbf zip first if the driver is not installed. Unplug and replug the USB-C cable. Memory Integrity can block the patching driver; PadForge installs the NoPatch build, which is the one that works with Memory Integrity on. |
+| Apply did nothing | Approve the one administrator prompt. PadForge restarts the controller itself. If the **Test** tab still shows the old rate, unplug the USB-C cable once and plug it back in. Close Steam or DS4Windows first if they have the controller open. Memory Integrity can stay on: PadForge installs the NoPatch driver, not the patching one. |
 | Anything else | **Device → Export diagnostics** saves a problem report (no personal information). [Open an issue](https://github.com/s631s/padforge/issues) with that file and a screenshot. |
 
 ## Build from source

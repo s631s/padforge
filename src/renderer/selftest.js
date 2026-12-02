@@ -168,7 +168,7 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
     check('finds conflicting apps and overclock drivers', /DS4Windows is running/.test($('#conflictList').textContent) && /hidusbf/.test($('#conflictList').textContent), $('#conflictList').textContent);
     $('[data-fresh=driver]').click();
     await until(() => $('.modal-backdrop'));
-    check('explains how to remove the driver safely', /Uninstall service/.test($('.modal-backdrop').textContent));
+    check('explains how to remove the overclock', /Revert to default/.test($('.modal-backdrop').textContent), $('.modal-backdrop').textContent);
     await answer('confirm');
     $('#fresh').scrollIntoView();
     await shot('fresh-start');

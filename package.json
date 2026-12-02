@@ -41,6 +41,10 @@
       {
         "from": "THIRD_PARTY_NOTICES.txt",
         "to": "THIRD_PARTY_NOTICES.txt"
+      },
+      {
+        "from": "third_party/hidusbf",
+        "to": "hidusbf"
       }
     ],
     "electronFuses": {

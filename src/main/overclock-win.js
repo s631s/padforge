@@ -3,6 +3,7 @@
 // only after Windows shows the administrator prompt. The patching hidusbf build
 // (the one that rewrites USB host drivers in memory) is never installed.
 const { execFile } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -42,12 +43,15 @@ try {
     $arch = $env:PROCESSOR_ARCHITECTURE
     if ($arch -ne 'AMD64') { Finish $false "hidusbf's signed driver is 64-bit. This PC is $arch, so PadForge did not install it." }
     $driverDir = [string]$job.driverDir
-    if (-not $driverDir) { Finish $false 'hidusbf is not installed. Locate Setup.exe from the hidusbf download, then apply again. PadForge does not download drivers.' }
+    if (-not $driverDir) { Finish $false 'PadForge''s copy of the overclock driver is missing. Reinstall PadForge. Nothing was changed.' }
     $inf = Join-Path $driverDir 'HIDUSBF_AS.INF'
-    $sys = Join-Path $driverDir 'AMD64_AS\NoPatch\hidusbf.sys'
+    $sys = Join-Path $driverDir 'amd64_as\hidusbf.sys'
     if (-not (Test-Path -LiteralPath $inf) -or -not (Test-Path -LiteralPath $sys)) {
-      Finish $false 'The hidusbf folder is missing HIDUSBF_AS.INF or AMD64_AS\NoPatch\hidusbf.sys. PadForge will not install a different driver.'
+      Finish $false 'PadForge''s copy of the overclock driver is missing. Reinstall PadForge. Nothing was changed.'
     }
+    $expect = ([string]$job.sysSha256).ToLower()
+    $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $sys).Hash.ToLower()
+    if (-not $expect -or $got -ne $expect) { Finish $false 'The bundled overclock driver failed its checksum. Nothing was installed.' }
     $stage = Join-Path $env:ProgramData 'PadForge\hidusbf-nopatch'
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     New-Item -ItemType Directory -Path (Join-Path $stage 'amd64_as') -Force | Out-Null
@@ -67,7 +71,16 @@ try {
     if ($svc -notmatch 'RUNNING') { & sc.exe start hidusbf | Out-Null }
   }
 
+  function Restart-Controller([string]$id) {
+    & pnputil.exe /restart-device $id 1>$null 2>$null
+    if ($LASTEXITCODE -eq 0) { return $true }
+    & pnputil.exe /disable-device $id 1>$null 2>$null
+    Start-Sleep -Milliseconds 500
+    & pnputil.exe /enable-device $id 1>$null 2>$null
+    return ($LASTEXITCODE -eq 0)
+  }
   $changed = New-Object System.Collections.Generic.List[string]
+  $restarted = $true
   foreach ($id in $instances) {
     $sub = 'SYSTEM\CurrentControlSet\Enum\' + $id
     $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($sub, $true)
@@ -87,13 +100,14 @@ try {
     }
     $key.Close()
     $changed.Add($id)
-    & pnputil.exe /restart-device $id 1>$null 2>$null
+    if (-not (Restart-Controller $id)) { $restarted = $false }
   }
+  $replug = if ($restarted) { 'PadForge restarted the controller over USB, so you should not need to unplug it. Open the Test tab. If the rate is still the old one, unplug the USB-C cable once and plug it back in.' } else { 'Windows could not restart the controller from software. Unplug the USB-C cable and plug it back in, then open the Test tab.' }
   if ($action -eq 'apply') {
-    $note = if ($installed) { 'Installed the hidusbf NoPatch driver (the build that does not patch Windows USB drivers) and attached it only to this controller.' } else { 'Used the hidusbf service already on this PC. The driver file was not replaced.' }
-    Finish $true "$note Set the USB polling interval to $($job.bInterval) ms ($($job.hz) Hz on full-speed USB). Unplug the USB-C cable and plug it back in, then check the Test tab." @{ installed = $installed; count = $changed.Count }
+    $note = if ($installed) { 'Installed the included hidusbf NoPatch driver and attached it only to this controller.' } else { 'Used the hidusbf driver already on this PC. The included file was not copied over it.' }
+    Finish $true "$note Set the USB polling interval to $($job.bInterval) ms ($($job.hz) Hz on full-speed USB). $replug" @{ installed = $installed; restarted = $restarted; count = $changed.Count }
   } else {
-    Finish $true 'Removed the overclock filter from this controller and deleted the interval PadForge set. The hidusbf service was left installed. Unplug the USB-C cable and plug it back in, then check the Test tab.' @{ count = $changed.Count }
+    Finish $true "Removed the overclock filter from this controller and deleted the interval PadForge set. The driver stays installed so another device is not affected. $replug" @{ restarted = $restarted; count = $changed.Count }
   }
 } catch {
   Finish $false $_.Exception.Message
@@ -119,13 +133,38 @@ async function listInstanceIds() {
   } catch { return []; }
 }
 
-function locateNoPatch(driverExe) {
-  if (!driverExe || !fs.existsSync(driverExe)) return null;
-  const dir = path.dirname(driverExe);
-  const inf = path.join(dir, 'HIDUSBF_AS.INF');
-  const sys = path.join(dir, 'AMD64_AS', 'NoPatch', 'hidusbf.sys');
-  if (!fs.existsSync(inf) || !fs.existsSync(sys)) return null;
-  return dir;
+const DRIVER_FILES = ['HIDUSBF_AS.INF', 'amd64_as/hidusbf.sys'];
+
+function bundledDriverDir() {
+  const candidates = [
+    process.resourcesPath && path.join(process.resourcesPath, 'hidusbf'),
+    path.join(__dirname, '..', '..', 'third_party', 'hidusbf'),
+  ].filter(Boolean);
+  return candidates.find(dir => DRIVER_FILES.every(rel => fs.existsSync(path.join(dir, ...rel.split('/'))))) || null;
+}
+
+function readSums(dir) {
+  const text = fs.readFileSync(path.join(dir, 'SHA256SUMS'), 'utf8');
+  const map = {};
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^([a-f0-9]{64})\s+\*?(\S+)\s*$/i);
+    if (m) map[m[2]] = m[1].toLowerCase();
+  }
+  return map;
+}
+
+/** Check the bundled NoPatch driver against SHA256SUMS. Returns the sys hash. */
+function verifyBundledDriver(dir = bundledDriverDir()) {
+  if (!dir) throw new Error('PadForge’s copy of the overclock driver is missing. Reinstall PadForge. Nothing was changed.');
+  const sums = readSums(dir);
+  for (const rel of DRIVER_FILES) {
+    const file = path.join(dir, ...rel.split('/'));
+    const got = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    if (!sums[rel] || got !== sums[rel]) {
+      throw new Error('The bundled overclock driver failed its checksum. Reinstall PadForge. Nothing was changed.');
+    }
+  }
+  return { dir, sysSha256: sums['amd64_as/hidusbf.sys'] };
 }
 
 function elevate(job) {
@@ -173,19 +212,21 @@ async function serviceInstalled() {
   return /STATE/.test(out);
 }
 
-async function applyOverclock({ hz, pid, driverExe }) {
+async function applyOverclock({ hz, pid }) {
   if (process.platform !== 'win32') return { ok: false, message: 'Polling-rate changes run on Windows only. Nothing was changed.' };
-  const driverDir = locateNoPatch(driverExe);
   const has = await serviceInstalled();
-  if (!has && driverExe && !driverDir) {
-    return { ok: false, message: 'That folder does not contain the NoPatch hidusbf driver (AMD64_AS\\NoPatch\\hidusbf.sys and HIDUSBF_AS.INF). PadForge will not install a different build.' };
-  }
-  if (!has && !driverDir) {
-    return { ok: false, message: 'hidusbf is not installed. Download it, unzip it, and locate Setup.exe. PadForge does not download a driver, and it does not install one until you approve the administrator prompt.' };
+  let driverDir = '';
+  let sysSha256 = '';
+  if (!has) {
+    try {
+      const found = verifyBundledDriver();
+      driverDir = found.dir;
+      sysSha256 = found.sysSha256;
+    } catch (e) { return { ok: false, message: e.message }; }
   }
   return runJob(pid, instances => {
     const plan = planApply(instances, hz);
-    return { ...plan, driverDir: driverDir || '' };
+    return { ...plan, driverDir, sysSha256 };
   });
 }
 
@@ -194,4 +235,4 @@ async function revertOverclock({ pid }) {
   return runJob(pid, instances => planRevert(instances));
 }
 
-module.exports = { applyOverclock, revertOverclock, listInstanceIds, locateNoPatch };
+module.exports = { applyOverclock, revertOverclock, listInstanceIds, bundledDriverDir, verifyBundledDriver };

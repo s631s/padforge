@@ -181,16 +181,6 @@ ipcMain.handle('diag:save', async (_e, payload) => {
   return r.filePath;
 });
 
-// hidusbf Setup.exe, for people who want to drive the filter by hand. Apply / Revert do the same job after an administrator prompt.
-ipcMain.handle('oc:pickTool', async () => {
-  const r = await dialog.showOpenDialog(win, { title: 'Locate hidusbf Setup.exe', properties: ['openFile'], filters: [{ name: 'Program', extensions: ['exe'] }] });
-  return r.canceled ? null : r.filePaths[0];
-});
-ipcMain.handle('oc:launch', (_e, exe) => {
-  if (typeof exe !== 'string' || !/\.exe$/i.test(exe) || !fs.existsSync(exe)) return 'The overclock tool was not found. Locate Setup.exe again.';
-  log('info', `Opening overclock tool ${exe}`);
-  return shell.openPath(exe);
-});
 ipcMain.on('hid:reject', (_e, id) => { if (typeof id === 'string' && id) skipHid.add(id); });
 ipcMain.handle('settings:get', () => ({ ...settings }));
 ipcMain.handle('settings:update', (_e, patch) => {
@@ -208,9 +198,9 @@ ipcMain.handle('settings:update', (_e, patch) => {
   return { ...settings };
 });
 ipcMain.handle('oc:apply', async (_e, req) => {
-  const hz = Number(req?.hz), pid = req?.pid, driverExe = typeof req?.driverExe === 'string' ? req.driverExe : '';
+  const hz = Number(req?.hz), pid = req?.pid;
   log('info', `Overclock apply requested: ${hz} Hz pid ${pid}`);
-  const result = await applyOverclock({ hz, pid, driverExe });
+  const result = await applyOverclock({ hz, pid });
   log(result.ok ? 'info' : 'warn', `Overclock apply: ${result.message}`);
   return result;
 });

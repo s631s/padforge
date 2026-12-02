@@ -1,5 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as DS from '../src/shared/dualsense.mjs';
 import * as Edge from '../src/shared/edge.mjs';
 import { describePnp, summarizePnp, diagnose } from '../src/shared/pnp.mjs';
@@ -267,4 +272,20 @@ test('polling min/avg/max uses complete seconds and ignores the second still fil
   assert.equal(warm.min, 80);
   assert.equal(warm.max, 80);
   assert.equal(secondRates([], { seconds: 5, now: 1000 }), null);
+});
+
+test('the bundled NoPatch driver matches its published checksum', () => {
+  const require = createRequire(import.meta.url);
+  const { verifyBundledDriver, bundledDriverDir } = require('../src/main/overclock-win.js');
+  const dir = bundledDriverDir();
+  const found = verifyBundledDriver(dir);
+  assert.equal(found.sysSha256, '2f82cdeb36bdaa42ea1933a9b11f3b8e1bdb28e6d3e3da7e65b4631b3375412d');
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'third_party', 'hidusbf');
+  const notice = fs.readFileSync(path.join(root, 'NOTICE.txt'), 'utf8');
+  assert.match(notice, /Public Domain/);
+  assert.match(notice, /NoPatch/);
+  assert.match(notice, /Battle Beaver/);
+  const sys = fs.readFileSync(path.join(root, 'amd64_as', 'hidusbf.sys'));
+  assert.equal(createHash('sha256').update(sys).digest('hex'), found.sysSha256);
+  assert.ok(sys.length > 10000 && sys.length < 200000);
 });

@@ -125,7 +125,7 @@ function openPicker(k) {
   const cur = KEYS[S.work.map[WIRE[k]]];
   const paddle = k === 'PADL' || k === 'PADR';
   const body = document.createElement('div');
-  body.innerHTML = `${paddle ? `<div class="note warn">${icon('alert', 15)}<span>Back paddles are saved in the same profile as the other buttons. After you write it, press Fn and this slot's face button. The Test tab shows the HID report that was sent.</span></div>` : ''}
+  body.innerHTML = `${paddle ? `<div class="note warn">${icon('alert', 15)}<span>Back paddles are saved with the other buttons. Save writes the profile the controller is already using, so the paddle change is active without pressing Fn.</span></div>` : ''}
     <div class="opts">${TARGETS.map(t => `<button class="opt${cur === t ? ' sel' : ''}" data-t="${t}">${glyphIcon(t, 24)}<span>${esc(SHORT[t])}</span></button>`).join('')}</div>`;
   const m = openModal({
     title: `${NAME[k]} acts as…`, body, className: 'picker', initialFocus: '.opt.sel, .opt',
@@ -153,8 +153,9 @@ function renderSlots() {
     sel.innerHTML = S.slots.map(s => `<option value="${s.selector}">${esc(s.name)}  ·  ${s.assigned ? esc(s.label || 'Untitled') : 'Empty'}</option>`).join('');
     sel.value = String(S.selector);
     const s = curSlot();
-    if (!s.assigned) setNote('info', 'This slot is empty. Name the profile and click Create on controller. PlayStation Accessories is not required.');
-    else if (s.crcOk) setNote('ok', 'Profile data verified. Safe to edit.');
+    if (!s.assigned) setNote('info', 'This slot is empty. Name the profile and click Create on controller. Saving also updates Fn + Triangle, the profile the controller is using.');
+    else if (s.selector === Edge.LIVE_SELECTOR && s.crcOk) setNote('ok', 'This is the profile the controller is using. Saving changes it immediately.');
+    else if (s.crcOk) setNote('ok', 'Profile data verified. Saving also updates Fn + Triangle, the profile the controller is using, so it takes effect now.');
     else setNote('warn', 'This profile failed PadForge’s checksum check, so its format may differ from what PadForge expects. Writing it isn’t recommended.');
   }
   renderActions();
@@ -165,7 +166,7 @@ function renderActions() {
   const s = curSlot(), dirty = isDirty();
   const w = $('#writeEdge');
   w.disabled = S.busy || !canOnboard() || !s || s.readOnly;
-  const writeLabel = s?.assigned ? 'Write to controller' : 'Create on controller';
+  const writeLabel = !s?.assigned ? 'Create on controller' : s?.selector === Edge.LIVE_SELECTOR ? 'Save to controller' : 'Save to the profile in use';
   w.innerHTML = S.busy && S.busyLabel ? `<span class="spin"></span><span>${esc(S.busyLabel)}</span>` : `${icon('upload', 17)}<span>${writeLabel}</span><kbd>Ctrl+S</kbd>`;
   $('#readEdge').disabled = S.busy || !canOnboard();
   $('#restoreEdge').disabled = S.busy || !canOnboard();
@@ -177,6 +178,19 @@ function renderActions() {
 }
 
 function setBusy(on, label = null) { S.busy = on; S.busyLabel = on ? label : null; renderSlots(); }
+
+function remapSummary(map) {
+  const bits = [];
+  for (let i = 0; i < map.length; i++) if (map[i] !== i) bits.push(`${NAME[KEYS[i]] || KEYS[i]} acts as ${NAME[KEYS[map[i]]] || KEYS[map[i]]}`);
+  return bits.length ? bits.join('. ') + '.' : 'Buttons are unchanged from the controller defaults.';
+}
+
+function updatePaddle(p) {
+  const el = $('#paddleNow');
+  if (!el || !p) return;
+  const held = [...p.buttons];
+  el.textContent = held.length ? held.map(k => NAME[k] || k).join(', ') : 'No buttons held.';
+}
 
 const slotProfile = s => (s?.assigned
   ? { label: s.label, map: [...s.map], sticks: s.sticks.map(x => ({ preset: x.preset, step: x.step, values: [...x.values] })), triggers: s.triggers.map(t => [...t]) }
@@ -197,7 +211,10 @@ async function readEdge({ silent = false } = {}) {
   try {
     const slots = await Edge.readProfiles(ctl.dev);
     S.slots = slots;
-    if (!slots.some(s => s.selector === S.selector)) S.selector = (slots.find(s => s.assigned) || slots[0]).selector;
+    if (!slots.some(s => s.selector === S.selector)) {
+      const live = slots.find(s => s.selector === Edge.LIVE_SELECTOR && s.assigned) || slots.find(s => s.assigned) || slots[0];
+      S.selector = live.selector;
+    }
     S.busy = false;
     loadSlot(curSlot(), { preserve });
     if (!silent) msg(preserve ? 'Profiles reloaded. Your unsaved edits were kept.' : 'Profiles loaded from the controller.');
@@ -236,9 +253,9 @@ async function writeToController() {
   }))) return;
   if (!(await confirmDialog({
     title: `Write to ${s.name}?`, confirmText: 'Write profile',
-    message: s.assigned
-      ? `"${profile.label}" will replace the profile stored in this slot.`
-      : `"${profile.label}" will be created in this empty slot.`,
+    message: s.selector === Edge.LIVE_SELECTOR
+      ? `"${profile.label}" will be saved onto the profile the controller is using. It takes effect immediately.`
+      : `"${profile.label}" will be saved onto Fn + Triangle, the profile the controller is using, so it takes effect immediately.`,
     detail: 'A backup of all four slots is saved first, so you can put the old profile back with Restore backup.',
   }))) return;
   setBusy(true, 'Writing…');
@@ -246,14 +263,18 @@ async function writeToController() {
     const file = await api.saveBackup({ format: 'padforge-backup', when: Date.now(), firmware: ctl.firmware, slots: S.slots.map(({ selector, name, chunks }) => ({ selector, name, chunks })) });
     log('info', `Backup saved: ${file}`);
     await Edge.writeProfile(ctl.dev, s, profile);
-    log('info', `Wrote "${profile.label}" to ${s.name}`);
+    const live = S.slots.find(x => x.selector === Edge.LIVE_SELECTOR);
+    if (live && live.selector !== s.selector) {
+      await Edge.writeProfile(ctl.dev, live, { ...profile, label: live.label || profile.label });
+    }
+    log('info', `Wrote "${profile.label}" to ${s.name}${live && live.selector !== s.selector ? ' and the profile in use' : ''}`);
     S.busy = false;
     await readEdge({ silent: true });
-    const active = s.selector === 0x63 ? ' This is the default profile, so it is already the one in use.' : ` Press Fn + ${NAME[s.key]} on the controller to switch to it.`;
-    msg(`Written and verified.${active}`, 'good');
-    toast('Profile written to the controller', 'success');
+    const summary = remapSummary(profile.map);
+    msg(`Saved and verified. The profile the controller is using now has these buttons. ${summary}`, 'good');
+    toast('Saved. It is active now.', 'success');
   } catch (e) {
-    msg(`Write failed: ${e.message}. Restore backup can put the previous profile back. If it keeps happening, export a problem report from the Device tab and send it in.`, 'bad');
+    msg(`Write failed: ${e.message}. Restore backup can put the previous profile back. The Fn button is the small button on the inside of the left grip, next to the left paddle (marked Fn on the controller picture). You only need it if this save was refused. If it keeps happening, export a problem report from the Device tab and send it in.`, 'bad');
     log('error', `Write failed: ${e.message}`);
     toast('Write failed', 'error');
   } finally { setBusy(false); }
@@ -477,6 +498,7 @@ function flushLive() {
   livePending = false;
   const p = latest;
   if (!p) return;
+  updatePaddle(p);
   if (S.view === 'customize') {
     diagram.setPressed(p.buttons);
     diagram.setAnalog(p);

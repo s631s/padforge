@@ -40,7 +40,7 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
     check('hides the connection banner once connected', getComputedStyle($('#banner')).display === 'none');
     check('reads all four profile slots', S.slots?.length === 4 && S.slots.filter(s => s.assigned).length === 2);
     check('verifies profile checksums', S.slots.filter(s => s.assigned).every(s => s.crcOk === true));
-    check('loads the first used slot', S.work.label === 'Mock', S.work.label);
+    check('loads the profile the controller is using', S.work.label === '<i>FPS</i>', S.work.label);
     const fps = [...$('#slot').options].find(o => o.textContent.includes('FPS'));
     check('escapes HTML in profile names', fps && fps.textContent.includes('<i>FPS</i>'), fps?.textContent);
 
@@ -86,24 +86,24 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
     await answer('confirm');
     await until(() => /verified|failed/i.test($('#edgeMsg').textContent), 8000);
     check('write is verified by read-back', /verified/i.test($('#edgeMsg').textContent), $('#edgeMsg').textContent);
-    const d = slotData(0x73);
+    const d = slotData(0x70);
     check('controller has the remapped buttons', d.map[WIRE.CROSS] === WIRE.TRIANGLE && d.map[WIRE.TRIANGLE] === WIRE.CROSS && d.map[WIRE.PADL] === WIRE.SQUARE, d.map.join(','));
     check('controller has the Unicode name', d.label === 'Café ☆ Pro', d.label);
     check('controller has the stick curves', d.sticks[0].preset === 2 && d.sticks[0].step === 7 && d.sticks[1].preset === 1 && d.sticks[1].step === 3, JSON.stringify(d.sticks.map(s => [s.preset, s.step])));
     check('controller has the trigger ranges', d.triggers.flat().join() === '20,230,0,200', d.triggers.flat().join());
     check('profile checksum is valid after the write', d.crcOk);
-    check('unknown bytes survive the write', mock.reports[0x75][28] === 0xc0);
-    check('other slots are untouched', slotData(0x70).label === '<i>FPS</i>');
+    check('unknown bytes survive the write', mock.reports[0x72][28] === 0xc0);
+    check('other slots are untouched', slotData(0x73).label === 'Mock');
     check('unsaved badge clears after the write', !$('#dirty').classList.contains('show'));
 
     // Unsaved-changes guard
     set('#pname', 'Unsaved edit');
-    set('#slot', 0x63, ['change']);
+    set('#slot', 0x60, ['change']);
     await answer('cancel');
-    check('asks before discarding edits', S.selector === 0x60 && S.work.label === 'Unsaved edit', `${S.selector} ${S.work.label}`);
-    set('#slot', 0x63, ['change']);
+    check('asks before discarding edits', S.selector === 0x63 && S.work.label === 'Unsaved edit', `${S.selector} ${S.work.label}`);
+    set('#slot', 0x60, ['change']);
     await answer('confirm');
-    check('discarding loads the other slot', S.selector === 0x63 && S.work.label === '<i>FPS</i>', S.work.label);
+    check('discarding loads the other slot', S.selector === 0x60 && S.work.label === 'Mock', S.work.label);
 
     // Empty slot can be created on the controller, without PlayStation Accessories.
     set('#slot', 0x61, ['change']);
@@ -132,6 +132,7 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
     // Presets
     set('#slot', 0x60, ['change']);
     await wait(100);
+    set('#pname', 'Café ☆ Pro');
     $('#savePreset').click();
     await until(() => S.presets.length === 1);
     check('saves a preset', S.presets[0]?.label === 'Café ☆ Pro', S.presets[0]?.label);
@@ -181,8 +182,8 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
     await answer('confirm');
     await until(() => /Reset PadForge settings/.test($('#toasts').textContent), 10000);
     const reset = slotData(0x73);
-    check('reset puts controller profiles back to default', reset.map.every((v, i) => v === i) && reset.triggers.flat().join() === '0,255,0,255' && reset.sticks.every(s => s.preset === 0) && reset.label === 'Café ☆ Pro', JSON.stringify({ map: reset.map, label: reset.label }));
-    check('reset leaves unrecognized profiles alone', slotData(0x70).label === '<i>FPS</i>');
+    check('reset puts controller profiles back to default', reset.map.every((v, i) => v === i) && reset.triggers.flat().join() === '0,255,0,255' && reset.sticks.every(s => s.preset === 0) && reset.label === 'Mock', JSON.stringify({ map: reset.map, label: reset.label }));
+    check('reset leaves unrecognized profiles alone', slotData(0x70).label === 'Café ☆ Pro');
     check('reset clears saved settings and presets', !S.bench && S.presets.length === 0 && /Run a test/.test($('#benchOut').textContent));
 
     // Full-speed badge (simulated controller switched to 1000 Hz)
@@ -211,6 +212,7 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
 
     // Disconnect
     showView('customize');
+    set('#pname', 'Café ☆ Pro');
     mock.disconnect();
     await wait(400);
     check('handles a disconnect', !ctl.connected && $('#writeEdge').disabled && /No controller/.test($('#status').textContent));

@@ -11,8 +11,13 @@ export const SLOTS = Object.freeze([
   { readId: 0x73, selector: 0x60, key: 'SQUARE', name: 'Fn + Square' },
   { readId: 0x76, selector: 0x61, key: 'CROSS', name: 'Fn + Cross' },
   { readId: 0x79, selector: 0x62, key: 'CIRCLE', name: 'Fn + Circle' },
-  { readId: 0x70, selector: 0x63, key: 'TRIANGLE', name: 'Fn + Triangle' },
+  // The controller uses this slot from the moment it turns on. The public report
+  // set can write it (0x63) but has no command that reports or changes which slot is active.
+  { readId: 0x70, selector: 0x63, key: 'TRIANGLE', name: 'Fn + Triangle', inUse: true },
 ]);
+
+/** Selector of the profile the controller is using until the player changes it on the controller. */
+export const LIVE_SELECTOR = 0x63;
 
 /** Stick response presets: [name, modifier byte, 6 x [initial, step]]. The 6 values are three (x, y) curve points. */
 export const CURVES = Object.freeze([

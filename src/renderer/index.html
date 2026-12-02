@@ -41,7 +41,7 @@
       <div class="side-scroll">
         <section class="group">
           <div class="group-head"><h2>Profile</h2><span class="badge" id="dirty">Unsaved changes</span></div>
-          <p class="help">Your Edge stores four profiles, one per slot. Hold <b>Fn</b> and press the slot's button (for example Fn + Square) to switch to it on the controller. Profiles live on the controller, so they work in every game, on PC and PS5, even with PadForge closed.</p>
+          <p class="help">The controller is already using one profile: <b>Fn + Triangle</b>, the default. PadForge saves onto that profile, so a change is active immediately. It does not ask you to press Fn. The other three slots are extra copies.</p>
           <label class="field"><span class="flabel">Slot on the controller</span><select id="slot" disabled></select></label>
           <div class="slot-note" id="slotNote"></div>
           <label class="field"><span class="flabel">Name <small id="nameCount">0/40</small></span>
@@ -50,7 +50,7 @@
 
         <section class="group">
           <div class="group-head"><h2>Quick setups</h2></div>
-          <p class="help">One click sets the sticks and triggers for a play style. Your button assignments and name stay the same. Then click <b>Write to controller</b> to use it.</p>
+          <p class="help">One click sets the sticks and triggers for a play style. Your button assignments and name stay the same. Then click <b>Save to controller</b> to use it.</p>
           <div class="setups" id="setups"></div>
         </section>
 
@@ -210,7 +210,9 @@
         <div class="card-head"><h2>What PadForge sees</h2></div>
         <p class="help">Use this after a write or an overclock. It shows the controller Windows opened, the last input bytes, and the HID reports PadForge sent or read.</p>
         <dl class="kv" id="testInfo"></dl>
-        <p class="test-label">Last input bytes</p>
+        <p class="test-label">Paddle check</p>
+        <p class="hint">Press a back paddle. This is the button the controller is sending. If a paddle was saved as Square, Square shows up here. If Left paddle or Right paddle shows up, the profile in use does not have that remap.</p>
+        <p class="mono" id="paddleNow">Waiting for a press.</p>
         <p class="mono" id="testRaw">—</p>
         <p class="test-label">Last overclock attempt</p>
         <p class="mono" id="testOc">No overclock attempt yet.</p>

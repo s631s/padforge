@@ -105,6 +105,12 @@ export function classifyElevation({ code = null, stdout = '', stderr = '', logTe
   if (declined) {
     return { ok: false, code: 'uac-declined', message: 'You closed the administrator prompt. Nothing was changed.' };
   }
+  // "elevated exit N" means RunAs started a process. Exit 1 here is the script failing, not a missing prompt.
+  // ConsentPromptBehaviorAdmin=0 never shows a prompt; that is fine when the script succeeds.
+  if (/elevated exit\b/i.test(raw) || /elevated as\b/i.test(raw)) {
+    const detail = raw ? ` Details: ${raw}` : '';
+    return { ok: false, code: 'elevated-failed', message: `The administrator step ran and failed. Nothing was changed.${detail}` };
+  }
   const detail = raw ? ` Windows said: ${raw}` : ` Exit code ${code == null ? 'unknown' : code}.`;
   return {
     ok: false,

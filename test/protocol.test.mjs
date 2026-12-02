@@ -70,6 +70,18 @@ test('default curve is the identity line', () => {
   }
 });
 
+test('paddle to D-pad right and paddle to Square use the controller map indexes', () => {
+  const slot = { ...SLOT, chunks: blankChunks(SLOT.readId) };
+  const p = sample();
+  p.map[DS.WIRE.PADL] = DS.WIRE.RIGHT;
+  p.map[DS.WIRE.PADR] = DS.WIRE.SQUARE;
+  const d = Edge.decode(asRead(slot, Edge.buildWrite(slot, p)));
+  assert.equal(d.map[14], 1);
+  assert.equal(d.map[15], 6);
+  assert.equal(DS.KEYS[d.map[14]], 'RIGHT');
+  assert.equal(DS.KEYS[d.map[15]], 'SQUARE');
+});
+
 test('buildWrite -> decode round trip', () => {
   const slot = { ...SLOT, chunks: blankChunks(SLOT.readId) };
   const p = sample();
@@ -291,6 +303,10 @@ test('elevation failures are not reported as a dismissed prompt', () => {
   assert.equal(declined.code, 'uac-declined');
   assert.match(declined.message, /closed the administrator prompt/);
   assert.doesNotMatch(declined.message, /could not open/);
+  const ran = classifyElevation({ code: 1, logText: 'requesting administrator approval elevated exit 1' });
+  assert.equal(ran.code, 'elevated-failed');
+  assert.match(ran.message, /ran and failed/);
+  assert.doesNotMatch(ran.message, /could not open/);
   const launched = classifyElevation({ code: 1, stderr: 'Start-Process : Parameter set cannot be resolved.' });
   assert.equal(launched.code, 'uac-launch-failed');
   assert.match(launched.message, /could not open the administrator prompt/);

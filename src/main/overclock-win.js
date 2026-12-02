@@ -2,7 +2,7 @@
 // Nothing here runs unless the user confirms, and the registry edit itself runs
 // only after Windows shows the administrator prompt. The patching hidusbf build
 // (the one that rewrites USB host drivers in memory) is never installed.
-const { execFile, spawn } = require('child_process');
+const { execFile, spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -256,16 +256,57 @@ function powershellExe() {
 // The launcher must NOT be started with windowsHide, and the elevated process must NOT
 // use -WindowStyle Hidden. Either of those makes Windows skip the UAC dialog and return
 // immediately, which used to be reported as "you dismissed the prompt".
+function ensureSharedRoot() {
+  const root = path.join(process.env.ProgramData || 'C:\\ProgramData', 'PadForge', 'work');
+  fs.mkdirSync(root, { recursive: true });
+  // The elevated identity on Windows Administrator protection is not the user, so it cannot
+  // read %TEMP%. Everyone can read and write this folder; it only holds the helper script.
+  spawnSync('icacls.exe', [root, '/inheritance:e', '/grant:r', '*S-1-1-0:(OI)(CI)M', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '/C'], { windowsHide: true });
+  return root;
+}
+
+function stageJob(job) {
+  const dir = fs.mkdtempSync(path.join(ensureSharedRoot(), 'job-'));
+  const staged = { ...job };
+  if (job.driverDir && fs.existsSync(job.driverDir)) {
+    const driver = path.join(dir, 'driver');
+    fs.mkdirSync(path.join(driver, 'amd64_as'), { recursive: true });
+    fs.mkdirSync(path.join(driver, 'patch'), { recursive: true });
+    for (const rel of ['HIDUSBF_AS.INF', 'amd64_as/hidusbf.sys', 'patch/hidusbf.sys']) {
+      const from = path.join(job.driverDir, ...rel.split('/'));
+      if (fs.existsSync(from)) fs.copyFileSync(from, path.join(driver, ...rel.split('/')));
+    }
+    staged.driverDir = driver;
+  }
+  return { dir, job: staged };
+}
+
 function elevate(job) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'padforge-oc-'));
+  const { dir, job: staged } = stageJob(job);
   const script = path.join(dir, 'apply.ps1');
   const jobPath = path.join(dir, 'job.json');
   const resultPath = path.join(dir, 'result.json');
+  const elevatedLog = path.join(dir, 'elevated.log');
   const launchLog = path.join(dir, 'launch.log');
   const launcher = path.join(dir, 'launch.ps1');
   fs.writeFileSync(script, SCRIPT, 'utf8');
-  fs.writeFileSync(jobPath, JSON.stringify(job), 'utf8');
+  fs.writeFileSync(jobPath, JSON.stringify(staged), 'utf8');
   const ps = powershellExe();
+  const bootstrap = `
+$ErrorActionPreference = 'Continue'
+$log = ${psQuote(elevatedLog)}
+function Note([string]$m) { try { Add-Content -LiteralPath $log -Value $m -Encoding utf8 } catch {} }
+Note ('elevated as ' + [Security.Principal.WindowsIdentity]::GetCurrent().Name)
+try {
+  & ${psQuote(script)} -Job ${psQuote(jobPath)} -Result ${psQuote(resultPath)}
+  Note ('script finished exit ' + $LASTEXITCODE)
+  if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} catch {
+  Note $_.Exception.ToString()
+  exit 1
+}
+`;
+  const encoded = Buffer.from(bootstrap, 'utf16le').toString('base64');
   fs.writeFileSync(launcher, `
 $ErrorActionPreference = 'Stop'
 $log = ${psQuote(launchLog)}
@@ -273,8 +314,7 @@ function Note([string]$m) { Add-Content -LiteralPath $log -Value $m -Encoding ut
 try {
   Note 'requesting administrator approval'
   $p = Start-Process -FilePath ${psQuote(ps)} -Verb RunAs -PassThru -Wait -ArgumentList @(
-    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ${psQuote(script)},
-    '-Job', ${psQuote(jobPath)}, '-Result', ${psQuote(resultPath)}
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', ${psQuote(encoded)}
   )
   if ($null -eq $p) { Note 'Start-Process returned no process'; exit 1223 }
   Note ('elevated exit ' + $p.ExitCode)
@@ -306,7 +346,7 @@ try {
     }
     const timer = setTimeout(() => {
       try { child.kill(); } catch { /* already gone */ }
-      finish({ ok: false, code: 'uac-launch-failed', message: 'The administrator prompt was not answered in time. Nothing was changed.' });
+      finish({ ok: false, code: 'uac-launch-failed', message: 'The administrator step was not finished in time. Nothing was changed.' });
     }, 180000);
     child.stdout.on('data', d => { stdout += d; });
     child.stderr.on('data', d => { stderr += d; });
@@ -319,7 +359,9 @@ try {
       let result = null;
       let logText = '';
       try { result = JSON.parse(fs.readFileSync(resultPath, 'utf8')); } catch { /* script never wrote a result */ }
-      try { logText = fs.readFileSync(launchLog, 'utf8'); } catch { /* no launcher log */ }
+      for (const f of [launchLog, elevatedLog]) {
+        try { logText += fs.readFileSync(f, 'utf8') + '\n'; } catch { /* missing log */ }
+      }
       if (result && typeof result.ok === 'boolean') return finish(result);
       finish(classifyElevation({ code, stdout, stderr, logText }));
     });

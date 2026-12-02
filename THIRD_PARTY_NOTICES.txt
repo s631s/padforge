@@ -50,10 +50,11 @@ Copyright 2004-2025 SweetLow.
 
 SweetLow's official Setup.exe states: "This software (hidusbf) written by
 SweetLow in 2004 and distributed as Public Domain binaries." PadForge
-redistributes that public-domain driver. The copy in this app is only the
-Memory Integrity compatible NoPatch build (amd64_as/hidusbf.sys) plus
-HIDUSBF_AS.INF. The patching builds are not included. SHA-256 sums are checked
-before installation. See third_party/hidusbf/NOTICE.txt.
+redistributes that public-domain driver. The copy in this app is the
+Memory Integrity compatible NoPatch build (amd64_as/hidusbf.sys), the
+patching build used only for Advanced rates (patch/hidusbf.sys), and
+HIDUSBF_AS.INF. SHA-256 sums are checked before installation. See
+third_party/hidusbf/NOTICE.txt.
 
 Drivers for Windows 8.1 and newer are signed by Battle Beaver Customs
 (https://www.battlebeavercustoms.com/). PadForge is not affiliated with

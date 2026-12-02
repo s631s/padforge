@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { planApply, planRevert, targetInstances } = require('../shared/overclock.mjs');
+const { planApply, planRevert, ratePlan, targetInstances } = require('../shared/overclock.mjs');
 
 const SCRIPT = String.raw`
 param([Parameter(Mandatory)][string]$Job, [Parameter(Mandatory)][string]$Result)
@@ -31,44 +31,109 @@ try {
   $action = [string]$job.action
   if ($action -eq 'apply') {
     $b = [int]$job.bInterval
-    if ($b -notin 1, 2, 4, 8) { Finish $false "Refusing interval $b. PadForge only sets 1, 2, 4 or 8 ms." }
+    if ($b -notin 1, 2, 4, 8, 16, 32) { Finish $false "Refusing interval $b." }
   } elseif ($action -ne 'revert') {
     Finish $false 'Unknown action.'
   }
 
+  $kind = [string]$job.kind
+  if (-not $kind) { $kind = 'nopatch' }
+  $driverDir = [string]$job.driverDir
+  $wantSha = ([string]$job.sysSha256).ToLower()
   $installed = $false
-  $svc = & sc.exe query hidusbf 2>&1 | Out-String
-  $hasService = $svc -match 'STATE'
-  if ($action -eq 'apply' -and -not $hasService) {
-    $arch = $env:PROCESSOR_ARCHITECTURE
-    if ($arch -ne 'AMD64') { Finish $false "hidusbf's signed driver is 64-bit. This PC is $arch, so PadForge did not install it." }
-    $driverDir = [string]$job.driverDir
-    if (-not $driverDir) { Finish $false 'PadForge''s copy of the overclock driver is missing. Reinstall PadForge. Nothing was changed.' }
-    $inf = Join-Path $driverDir 'HIDUSBF_AS.INF'
-    $sys = Join-Path $driverDir 'amd64_as\hidusbf.sys'
-    if (-not (Test-Path -LiteralPath $inf) -or -not (Test-Path -LiteralPath $sys)) {
-      Finish $false 'PadForge''s copy of the overclock driver is missing. Reinstall PadForge. Nothing was changed.'
+  $replaced = $false
+
+  function Test-MemoryIntegrity {
+    $on = $false
+    try {
+      $p = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' -Name Enabled -ErrorAction Stop
+      if ([int]$p.Enabled -eq 1) { $on = $true }
+    } catch {}
+    try {
+      $dg = Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction Stop
+      foreach ($s in @($dg.SecurityServicesRunning)) { if ([int]$s -eq 2) { $on = $true } }
+    } catch {}
+    return $on
+  }
+  function Set-PatchLevel([int]$xhci, [int]$port) {
+    foreach ($path in @(
+      'HKLM:\SYSTEM\CurrentControlSet\Services\HIDUSBF\Parameters',
+      'HKLM:\SYSTEM\CurrentControlSet\Control\HIDUSBF'
+    )) {
+      if (-not (Test-Path -LiteralPath $path)) { New-Item -Path $path -Force | Out-Null }
+      New-ItemProperty -Path $path -Name PatchUSBXHCI -Value $xhci -PropertyType DWord -Force | Out-Null
+      New-ItemProperty -Path $path -Name PatchUSBPort -Value $port -PropertyType DWord -Force | Out-Null
     }
-    $expect = ([string]$job.sysSha256).ToLower()
-    $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $sys).Hash.ToLower()
-    if (-not $expect -or $got -ne $expect) { Finish $false 'The bundled overclock driver failed its checksum. Nothing was installed.' }
-    $stage = Join-Path $env:ProgramData 'PadForge\hidusbf-nopatch'
+  }
+  function Install-NewService([string]$sysPath) {
+    $stage = Join-Path $env:ProgramData 'PadForge\hidusbf-stage'
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     New-Item -ItemType Directory -Path (Join-Path $stage 'amd64_as') -Force | Out-Null
-    Copy-Item -LiteralPath $inf -Destination (Join-Path $stage 'HIDUSBF_AS.INF')
-    Copy-Item -LiteralPath $sys -Destination (Join-Path $stage 'amd64_as\hidusbf.sys')
+    Copy-Item -LiteralPath (Join-Path $driverDir 'HIDUSBF_AS.INF') -Destination (Join-Path $stage 'HIDUSBF_AS.INF')
+    Copy-Item -LiteralPath $sysPath -Destination (Join-Path $stage 'amd64_as\hidusbf.sys')
     $stagedInf = Join-Path $stage 'HIDUSBF_AS.INF'
     $arg = 'setupapi.dll,InstallHinfSection DefaultInstall.nt 132 "' + $stagedInf + '"'
     $p = Start-Process -FilePath rundll32.exe -ArgumentList $arg -Wait -PassThru -WindowStyle Hidden
-    $svc = & sc.exe query hidusbf 2>&1 | Out-String
-    if ($svc -notmatch 'STATE') { Finish $false "The hidusbf service did not install (rundll32 exit $($p.ExitCode)). Nothing else was changed." }
-    $installed = $true
+    $q = & sc.exe query hidusbf 2>&1 | Out-String
+    if ($q -notmatch 'STATE') { Finish $false "The hidusbf service did not install (rundll32 exit $($p.ExitCode)). Nothing else was changed." }
+  }
+
+  if ($action -eq 'apply' -and $kind -eq 'patch' -and (Test-MemoryIntegrity)) {
+    Finish $false 'Memory Integrity (Core isolation) is on, so Windows blocks the driver that reaches 2000 Hz and above. PadForge did not change anything and will not turn Memory Integrity off. Open Windows Security, then Device security, then Core isolation, and turn Memory integrity Off. Restart Windows. Then click Apply this rate again.' @{ code = 'memory-integrity' }
   }
 
   if ($action -eq 'apply') {
-    & sc.exe config hidusbf start= demand | Out-Null
+    $arch = $env:PROCESSOR_ARCHITECTURE
+    if ($arch -ne 'AMD64') { Finish $false "hidusbf's signed driver is 64-bit. This PC is $arch, so PadForge did not install it." }
+    if (-not $driverDir -or -not $wantSha) { Finish $false 'PadForge''s copy of the overclock driver is missing. Reinstall PadForge. Nothing was changed.' }
+    $src = Join-Path $driverDir (($job.sysRel -replace '/','\'))
+    if (-not (Test-Path -LiteralPath $src)) { Finish $false 'PadForge''s copy of the overclock driver is missing. Reinstall PadForge. Nothing was changed.' }
+    $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $src).Hash.ToLower()
+    if ($got -ne $wantSha) { Finish $false 'The bundled overclock driver failed its checksum. Nothing was installed.' }
+    $dest = Join-Path $env:SystemRoot 'System32\drivers\hidusbf.sys'
     $svc = & sc.exe query hidusbf 2>&1 | Out-String
-    if ($svc -notmatch 'RUNNING') { & sc.exe start hidusbf | Out-Null }
+    $hasService = $svc -match 'STATE'
+    if (-not $hasService) {
+      Install-NewService $src
+      $installed = $true
+    } else {
+      $current = ''
+      if (Test-Path -LiteralPath $dest) { $current = (Get-FileHash -Algorithm SHA256 -LiteralPath $dest).Hash.ToLower() }
+      if ($current -ne $wantSha) {
+        & sc.exe stop hidusbf 1>$null 2>$null
+        Start-Sleep -Milliseconds 700
+        try { Copy-Item -LiteralPath $src -Destination $dest -Force } catch {
+          Finish $false 'The overclock driver is in use, so Windows would not replace it. Restart Windows, then click Apply this rate again. Nothing else was changed.'
+        }
+        $replaced = $true
+      }
+    }
+    & sc.exe config hidusbf start= demand | Out-Null
+    Set-PatchLevel ([int]$job.patchUsbXhci) ([int]$job.patchUsbPort)
+    & sc.exe stop hidusbf 1>$null 2>$null
+    Start-Sleep -Milliseconds 400
+    $start = & sc.exe start hidusbf 2>&1 | Out-String
+    if ($start -match '193' -or $start -match '577') {
+      Finish $false 'Windows blocked the high-rate driver. Memory Integrity (Core isolation) is usually why. PadForge will not turn it off. Open Windows Security, then Device security, then Core isolation, and turn Memory integrity Off. Restart Windows. Then click Apply this rate again.' @{ code = 'memory-integrity' }
+    }
+  }
+
+  if ($action -eq 'revert') {
+    Set-PatchLevel 0 0
+    $nopatch = Join-Path $driverDir 'amd64_as\hidusbf.sys'
+    $nopatchSha = ([string]$job.nopatchSha256).ToLower()
+    $dest = Join-Path $env:SystemRoot 'System32\drivers\hidusbf.sys'
+    if ($driverDir -and $nopatchSha -and (Test-Path -LiteralPath $nopatch) -and (Test-Path -LiteralPath $dest)) {
+      $np = (Get-FileHash -Algorithm SHA256 -LiteralPath $nopatch).Hash.ToLower()
+      $cur = (Get-FileHash -Algorithm SHA256 -LiteralPath $dest).Hash.ToLower()
+      if ($np -eq $nopatchSha -and $cur -ne $nopatchSha) {
+        & sc.exe stop hidusbf 1>$null 2>$null
+        Start-Sleep -Milliseconds 700
+        try { Copy-Item -LiteralPath $nopatch -Destination $dest -Force } catch {}
+        & sc.exe start hidusbf 1>$null 2>$null
+        $replaced = $true
+      }
+    }
   }
 
   function Restart-Controller([string]$id) {
@@ -104,10 +169,12 @@ try {
   }
   $replug = if ($restarted) { 'PadForge restarted the controller over USB, so you should not need to unplug it. Open the Test tab. If the rate is still the old one, unplug the USB-C cable once and plug it back in.' } else { 'Windows could not restart the controller from software. Unplug the USB-C cable and plug it back in, then open the Test tab.' }
   if ($action -eq 'apply') {
-    $note = if ($installed) { 'Installed the included hidusbf NoPatch driver and attached it only to this controller.' } else { 'Used the hidusbf driver already on this PC. The included file was not copied over it.' }
-    Finish $true "$note Set the USB polling interval to $($job.bInterval) ms ($($job.hz) Hz on full-speed USB). $replug" @{ installed = $installed; restarted = $restarted; count = $changed.Count }
+    $note = if ($kind -eq 'patch') { "Set $($job.hz) Hz with the patching driver. This patches Windows USB drivers in memory." } elseif ($installed) { 'Installed the included NoPatch driver and attached it only to this controller.' } else { 'Updated this controller. The driver file was already the right one.' }
+    $extra = if ($replaced) { ' The driver file on this PC was replaced.' } else { '' }
+    Finish $true "$note$extra $replug Open the Test tab for the measured rate." @{ installed = $installed; restarted = $restarted; count = $changed.Count; kind = $kind }
   } else {
-    Finish $true "Removed the overclock filter from this controller and deleted the interval PadForge set. The driver stays installed so another device is not affected. $replug" @{ restarted = $restarted; count = $changed.Count }
+    $undo = if ($replaced) { ' The patching driver was replaced with the NoPatch build, and the USB patch settings were turned off. Restart Windows once so any patches still in memory are gone. PadForge does not restart Windows for you.' } else { ' Any high-rate patch settings were turned off.' }
+    Finish $true "Removed the overclock from this controller.$undo $replug The measured rate is on the Test tab." @{ restarted = $restarted; count = $changed.Count }
   }
 } catch {
   Finish $false $_.Exception.Message
@@ -133,7 +200,8 @@ async function listInstanceIds() {
   } catch { return []; }
 }
 
-const DRIVER_FILES = ['HIDUSBF_AS.INF', 'amd64_as/hidusbf.sys'];
+const DRIVER_FILES = ['HIDUSBF_AS.INF', 'amd64_as/hidusbf.sys', 'patch/hidusbf.sys'];
+const MEMORY_INTEGRITY_MESSAGE = 'Memory Integrity (Core isolation) is on, so Windows blocks the driver that reaches 2000 Hz and above. PadForge will not turn it off. Open Windows Security, then Device security, then Core isolation, and turn Memory integrity Off. Restart Windows. Then click Apply this rate again.';
 
 function bundledDriverDir() {
   const candidates = [
@@ -164,7 +232,17 @@ function verifyBundledDriver(dir = bundledDriverDir()) {
       throw new Error('The bundled overclock driver failed its checksum. Reinstall PadForge. Nothing was changed.');
     }
   }
-  return { dir, sysSha256: sums['amd64_as/hidusbf.sys'] };
+  return { dir, sums, sysSha256: sums['amd64_as/hidusbf.sys'], patchSha256: sums['patch/hidusbf.sys'] };
+}
+
+async function memoryIntegrity() {
+  if (process.platform !== 'win32') return { on: false, unknown: true };
+  const { out } = await run('reg.exe', ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity', '/v', 'Enabled']);
+  const enabled = /Enabled\s+REG_DWORD\s+0x0*1\b/i.test(out);
+  const ps = "(Get-CimInstance -Namespace root\\Microsoft\\Windows\\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction SilentlyContinue).SecurityServicesRunning -contains 2";
+  const wmi = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], 15000);
+  const running = /^\s*True\s*$/im.test(wmi.out);
+  return { on: enabled || running, enabled, running };
 }
 
 function elevate(job) {
@@ -212,27 +290,38 @@ async function serviceInstalled() {
   return /STATE/.test(out);
 }
 
+function driverFields(files, plan) {
+  const sysRel = plan.kind === 'patch' ? 'patch/hidusbf.sys' : 'amd64_as/hidusbf.sys';
+  return {
+    driverDir: files.dir,
+    sysRel,
+    sysSha256: files.sums[sysRel],
+    nopatchSha256: files.sums['amd64_as/hidusbf.sys'],
+  };
+}
+
 async function applyOverclock({ hz, pid }) {
   if (process.platform !== 'win32') return { ok: false, message: 'Polling-rate changes run on Windows only. Nothing was changed.' };
-  const has = await serviceInstalled();
-  let driverDir = '';
-  let sysSha256 = '';
-  if (!has) {
-    try {
-      const found = verifyBundledDriver();
-      driverDir = found.dir;
-      sysSha256 = found.sysSha256;
-    } catch (e) { return { ok: false, message: e.message }; }
+  let plan;
+  try { plan = ratePlan(hz); } catch (e) { return { ok: false, message: e.message }; }
+  if (plan.kind === 'patch') {
+    const mi = await memoryIntegrity();
+    if (mi.on) return { ok: false, code: 'memory-integrity', message: MEMORY_INTEGRITY_MESSAGE };
   }
-  return runJob(pid, instances => {
-    const plan = planApply(instances, hz);
-    return { ...plan, driverDir, sysSha256 };
-  });
+  let files;
+  try { files = verifyBundledDriver(); } catch (e) { return { ok: false, message: e.message }; }
+  return runJob(pid, instances => ({ ...planApply(instances, hz), ...driverFields(files, plan) }));
 }
 
 async function revertOverclock({ pid }) {
   if (process.platform !== 'win32') return { ok: false, message: 'Polling-rate changes run on Windows only. Nothing was changed.' };
-  return runJob(pid, instances => planRevert(instances));
+  let files = null;
+  try { files = verifyBundledDriver(); } catch { files = null; }
+  return runJob(pid, instances => ({
+    ...planRevert(instances),
+    driverDir: files?.dir || '',
+    nopatchSha256: files?.sums?.['amd64_as/hidusbf.sys'] || '',
+  }));
 }
 
-module.exports = { applyOverclock, revertOverclock, listInstanceIds, bundledDriverDir, verifyBundledDriver };
+module.exports = { applyOverclock, revertOverclock, listInstanceIds, bundledDriverDir, verifyBundledDriver, memoryIntegrity, MEMORY_INTEGRITY_MESSAGE };

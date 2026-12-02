@@ -160,14 +160,15 @@
           <span>Nothing to change. The note below is only if you want a different rate.</span></div>
           <button class="btn sm ghost" id="ocShowSteps">Show steps anyway</button>
         </div>
-        <p class="muted">A stock DualSense reports about 250 times a second over USB. The Edge is often already near 1000. Pick a rate and click <b>Apply this rate</b>. PadForge includes the signed hidusbf NoPatch driver (SweetLow; signed with help from Battle Beaver Customs). One administrator prompt installs it if needed, sets the rate on your DualSense only, and restarts the controller. It is not controller firmware, and Memory Integrity stays on.</p>
+        <p class="muted">A stock DualSense reports about 250 times a second over USB. The Edge is often already near 1000. Pick a rate and click <b>Apply this rate</b>. One administrator prompt installs the included driver if needed, sets the rate on your DualSense only, and restarts the controller. 125–1000 Hz uses the NoPatch driver, so Memory Integrity can stay on.</p>
+        <label class="opt-check"><input type="checkbox" id="advRates"><span><b>Advanced rates</b><small>Unlocks 2000, 4000 and 8000 Hz. These use hidusbf’s patching driver, which changes Windows USB drivers in memory. You must confirm a warning. Memory Integrity usually has to be off, and PadForge will not turn it off for you.</small></span></label>
         <div class="target-row"><span>Target rate</span>
-          <select id="target"><option value="125">125 Hz</option><option value="250">250 Hz</option><option value="500">500 Hz</option><option value="1000" selected>1000 Hz</option><option value="2000">2000 Hz</option><option value="4000">4000 Hz</option><option value="8000">8000 Hz</option></select></div>
+          <select id="target"><option value="125">125 Hz</option><option value="250">250 Hz</option><option value="500">500 Hz</option><option value="1000" selected>1000 Hz</option><option value="2000" data-advanced disabled>2000 Hz</option><option value="4000" data-advanced disabled>4000 Hz</option><option value="8000" data-advanced disabled>8000 Hz</option></select></div>
         <div class="btn-row">
           <button class="btn primary sm" id="ocApply" data-icon="bolt">Apply this rate</button>
           <button class="btn sm" id="ocRevert" data-icon="reset">Revert to default</button>
         </div>
-        <p class="hint">You should not need to unplug the USB-C cable. If the <b>Test</b> tab still shows the old rate afterward, unplug it once and plug it back in. Rates above 1000 Hz are refused: they need a different driver that patches Windows, and the Edge usually cannot produce new data that fast.</p>
+        <p class="hint">You should not need to unplug the USB-C cable. If the <b>Test</b> tab still shows the old measured rate, unplug it once and plug it back in. <b>Revert to default</b> removes the filter, turns the USB patches off, and puts the NoPatch driver back.</p>
         <div id="ocSteps">
         <p class="hint">Apply only changes your DualSense or DualSense Edge. Other USB devices are left alone. Revert to default removes the filter from the controller. The driver service stays installed so a mouse or another device that already uses it is not broken.</p>
         </div>
@@ -192,7 +193,7 @@
       </div>
       <div class="card">
         <div class="card-head"><h2>Polling rate</h2><span class="muted">Live</span></div>
-        <p class="help">Reports per second, measured from the packets your PC actually receives. Minimum, average and maximum use the last four complete seconds, so one late packet does not hide the rate you are holding.</p>
+        <p class="help">These numbers are measured from the packets your PC actually receives, not the rate you picked. Minimum, average and maximum use the last four complete seconds. After Apply, this is where you see whether 1000 or 4000 really took effect.</p>
         <div class="hz-row">
           <div class="hz"><div><span id="testHz">—</span><small>Hz</small></div><p>Right now</p></div>
           <div class="hz alt"><div><span id="testFresh">—</span><small>Hz</small></div><p>Fresh data from the controller</p></div>

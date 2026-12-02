@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import * as DS from '../src/shared/dualsense.mjs';
 import * as Edge from '../src/shared/edge.mjs';
 import { describePnp, summarizePnp, diagnose } from '../src/shared/pnp.mjs';
-import { intervalForHz, planApply, planRevert, targetInstances } from '../src/shared/overclock.mjs';
+import { intervalForHz, planApply, planRevert, ratePlan, targetInstances } from '../src/shared/overclock.mjs';
 import { secondRates } from '../src/shared/rate.mjs';
 
 test('describePnp reads USB and Bluetooth instance IDs and drops serial numbers', () => {
@@ -229,13 +229,20 @@ test('parseFirmwareInfo reads versions and build date', () => {
   assert.equal(DS.formatUpdateVersion(f.updateVersion), '2.25');
 });
 
-test('safe polling intervals are full-speed milliseconds, and 1000 Hz is the ceiling', () => {
+test('1000 Hz stays on the NoPatch plan, and 2000–8000 use the patching plan', () => {
   assert.equal(intervalForHz(1000), 1);
   assert.equal(intervalForHz(500), 2);
   assert.equal(intervalForHz(250), 4);
   assert.equal(intervalForHz(125), 8);
+  assert.equal(ratePlan(1000).kind, 'nopatch');
+  assert.equal(ratePlan(1000).patchUsbXhci, 0);
+  assert.deepEqual(ratePlan(2000), { hz: 2000, bInterval: 32, kind: 'patch', patchUsbXhci: 2, patchUsbPort: 1 });
+  assert.equal(ratePlan(4000).bInterval, 16);
+  assert.equal(ratePlan(4000).patchUsbXhci, 2);
+  assert.equal(ratePlan(8000).patchUsbXhci, 3);
+  assert.equal(ratePlan(8000).bInterval, 16);
+  assert.throws(() => ratePlan(3000), /not a rate/);
   assert.throws(() => intervalForHz(2000), /1000/);
-  assert.throws(() => intervalForHz(8000), /1000/);
 });
 
 test('overclock plans only touch a DualSense USB device', () => {
@@ -248,7 +255,12 @@ test('overclock plans only touch a DualSense USB device', () => {
   assert.deepEqual(targetInstances([edge], 0x0ce6), []);
   const plan = planApply([edge], 1000);
   assert.equal(plan.bInterval, 1);
+  assert.equal(plan.kind, 'nopatch');
   assert.deepEqual(plan.instances, [edge]);
+  const fast = planApply([edge], 4000);
+  assert.equal(fast.kind, 'patch');
+  assert.equal(fast.patchUsbXhci, 2);
+  assert.equal(fast.bInterval, 16);
   assert.equal(planRevert([edge]).action, 'revert');
   assert.throws(() => planApply([mouse], 1000), /Refusing/);
   assert.throws(() => planApply([hid], 1000), /Refusing/);
@@ -280,12 +292,15 @@ test('the bundled NoPatch driver matches its published checksum', () => {
   const dir = bundledDriverDir();
   const found = verifyBundledDriver(dir);
   assert.equal(found.sysSha256, '2f82cdeb36bdaa42ea1933a9b11f3b8e1bdb28e6d3e3da7e65b4631b3375412d');
+  assert.equal(found.patchSha256, 'db73a8c259e16a0d02f138650497c1bdec81add66d928f3cf3ff39fad4eb421b');
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'third_party', 'hidusbf');
   const notice = fs.readFileSync(path.join(root, 'NOTICE.txt'), 'utf8');
   assert.match(notice, /Public Domain/);
   assert.match(notice, /NoPatch/);
   assert.match(notice, /Battle Beaver/);
   const sys = fs.readFileSync(path.join(root, 'amd64_as', 'hidusbf.sys'));
+  const patch = fs.readFileSync(path.join(root, 'patch', 'hidusbf.sys'));
   assert.equal(createHash('sha256').update(sys).digest('hex'), found.sysSha256);
-  assert.ok(sys.length > 10000 && sys.length < 200000);
+  assert.equal(createHash('sha256').update(patch).digest('hex'), found.patchSha256);
+  assert.ok(sys.length > 10000 && patch.length > 10000);
 });

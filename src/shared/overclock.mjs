@@ -4,8 +4,10 @@
 // endpoint bInterval. On a full-speed device the interval is in milliseconds:
 // 1 ms = 1000 Hz, 2 ms = 500 Hz, 4 ms = 250 Hz, 8 ms = 125 Hz.
 // DualSense and DualSense Edge enumerate as full-speed USB, so 1000 Hz is the top
-// rate that does not require patching the Windows USB host driver. PadForge will
-// not set a faster interval than that.
+// rate of the NoPatch driver. Faster rates use hidusbf's patching build.
+// Its own 2 kHz–8 kHz note says the old 31 Hz and 62 Hz slots (bInterval 32 and 16)
+// become 2000/4000 or 4000/8000 depending on the patch level. The 2025 note says
+// those builds differ only by PatchUSBXHCI: 2 = 2k–4k, 3 = 4k–8k.
 
 export const SAFE_RATES = Object.freeze([
   { hz: 125, bInterval: 8 },
@@ -14,7 +16,23 @@ export const SAFE_RATES = Object.freeze([
   { hz: 1000, bInterval: 1 },
 ]);
 
+export const ADVANCED_RATES = Object.freeze([
+  { hz: 2000, bInterval: 32, patchUsbXhci: 2, patchUsbPort: 1 },
+  { hz: 4000, bInterval: 16, patchUsbXhci: 2, patchUsbPort: 1 },
+  { hz: 8000, bInterval: 16, patchUsbXhci: 3, patchUsbPort: 1 },
+]);
+
 export const SAFE_HZ = Object.freeze(SAFE_RATES.map(r => r.hz));
+export const ADVANCED_HZ = Object.freeze(ADVANCED_RATES.map(r => r.hz));
+
+export function ratePlan(hz) {
+  const n = Number(hz);
+  const safe = SAFE_RATES.find(r => r.hz === n);
+  if (safe) return { hz: n, bInterval: safe.bInterval, kind: 'nopatch', patchUsbXhci: 0, patchUsbPort: 0 };
+  const adv = ADVANCED_RATES.find(r => r.hz === n);
+  if (!adv) throw new Error(`${n} Hz is not a rate PadForge can set.`);
+  return { hz: n, bInterval: adv.bInterval, kind: 'patch', patchUsbXhci: adv.patchUsbXhci, patchUsbPort: adv.patchUsbPort };
+}
 
 // USB\VID_054C&PID_0DF2\<id>  or the interface node USB\VID_054C&PID_0DF2&MI_03\<id>
 const INSTANCE = /^USB\\VID_054C&PID_(0DF2|0CE6)(?:&MI_[0-9A-F]{2})?\\/i;
@@ -58,19 +76,19 @@ export function targetInstances(ids, pid) {
   return list.slice(0, 1);
 }
 
-/** Throws if the instance is not a Sony DualSense USB node or the rate is not a safe one. */
+/** Throws if the instance is not a Sony DualSense USB node or the rate is not one PadForge can set. */
 export function assertSafeTarget(instanceId, hz) {
   if (!INSTANCE.test(String(instanceId))) {
     throw new Error('Refusing to change a device that is not a DualSense or DualSense Edge on USB.');
   }
-  const bInterval = intervalForHz(hz);
-  return { instanceId: String(instanceId), hz: Number(hz), bInterval };
+  return { instanceId: String(instanceId), ...ratePlan(hz) };
 }
 
 export function planApply(instanceIds, hz) {
   const targets = (Array.isArray(instanceIds) ? instanceIds : [instanceIds]).map(id => assertSafeTarget(id, hz));
   if (!targets.length) throw new Error('No DualSense USB device to update.');
-  return { action: 'apply', hz: targets[0].hz, bInterval: targets[0].bInterval, instances: targets.map(t => t.instanceId) };
+  const { instanceId, ...plan } = targets[0];
+  return { action: 'apply', ...plan, instances: targets.map(t => t.instanceId) };
 }
 
 export function planRevert(instanceIds) {

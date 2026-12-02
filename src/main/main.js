@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const { execFile } = require('child_process');
 const { summarizePnp } = require('../shared/pnp.mjs');
-const { applyOverclock, revertOverclock } = require('./overclock-win.js');
+const { applyOverclock, revertOverclock, memoryIntegrity } = require('./overclock-win.js');
 
 const SONY_VID = 0x054c;
 const SELFTEST = process.env.PADFORGE_SELFTEST === '1';
@@ -197,6 +197,7 @@ ipcMain.handle('settings:update', (_e, patch) => {
   log('info', `Settings closeToTray=${settings.closeToTray} openAtLogin=${settings.openAtLogin}`);
   return { ...settings };
 });
+ipcMain.handle('oc:memoryIntegrity', () => memoryIntegrity());
 ipcMain.handle('oc:apply', async (_e, req) => {
   const hz = Number(req?.hz), pid = req?.pid;
   log('info', `Overclock apply requested: ${hz} Hz pid ${pid}`);

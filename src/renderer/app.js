@@ -8,7 +8,7 @@ import { History } from './history.js';
 import { KEYS, WIRE, formatHex32, formatUpdateVersion } from '../shared/dualsense.mjs';
 import * as Edge from '../shared/edge.mjs';
 import { diagnose } from '../shared/pnp.mjs';
-import { SAFE_HZ, intervalForHz } from '../shared/overclock.mjs';
+import { SAFE_HZ, ADVANCED_HZ, intervalForHz } from '../shared/overclock.mjs';
 import { createMockHID } from './mock.js';
 import { runSelfTest } from './selftest.js';
 
@@ -35,7 +35,8 @@ const history = new History();
 const S = {
   work: Edge.defaultProfile(), baseline: null, slots: null, selector: null, presets: [],
   busy: false, busyLabel: null, view: 'customize', lastDirty: null,
-  bench: null, benchBase: null, benchRunning: false, trace: [], settings: { closeToTray: true, openAtLogin: false },
+  bench: null, benchBase: null, benchRunning: false, trace: [], advanced: false,
+  settings: { closeToTray: true, openAtLogin: false },
 };
 
 const snap = () => JSON.stringify(S.work);
@@ -579,7 +580,8 @@ setInterval(() => {
   let v;
   if (ctl.transport === 'bt') v = 'Over Bluetooth the controller sets its own rate. Overclocking only applies over USB. Plug in a USB-C cable, then apply a rate.';
   else if (st.hz >= target * 0.9) v = `Running at your ${target} Hz target. The Test tab shows the minimum, average and maximum.`;
-  else if (target > 1000) v = `Your controller is at ${now} Hz. ${target} Hz is above the 1000 Hz full-speed USB limit, so PadForge will not apply it. Most DualSense Edge controllers cannot produce new data faster than 1000 Hz.`;
+  else if (target > 1000 && !S.advanced) v = `Your controller is at ${now} Hz. ${target} Hz is above the 1000 Hz full-speed USB limit, so PadForge will not apply it until you turn on Advanced rates. Most DualSense Edge controllers cannot produce new data faster than 1000 Hz.`;
+  else if (target > 1000) v = `Advanced ${target} Hz patches Windows USB drivers in memory. Apply asks you to confirm that. Memory Integrity usually has to be off, and PadForge will not turn it off. The Test tab shows the measured rate.`;
   else if (!driverOn && st.hz >= 900) v = `Your controller is at ${now} Hz, its normal top speed over USB. Apply ${target} Hz below if you want to try to raise it, then confirm it on the Test tab.`;
   else if (!driverOn) v = `Stock rate (about ${now} Hz). Apply ${target} Hz below. PadForge asks for administrator approval and changes only this controller.`;
   else if (st.hz >= 900) v = `The overclock driver is running, but the controller still reports about ${now} Hz. Unplug the USB-C cable and plug it back in. If it stays here, that is the controller's limit.`;
@@ -682,7 +684,11 @@ function renderTest() {
   if (ctl.connected && !st) verdict = 'Waiting for input reports…';
   else if (ctl.transport === 'bt') verdict = 'These numbers are the Bluetooth rate. They will not change when you apply a USB overclock.';
   else if (st && !rates) verdict = 'Collecting a few seconds of input for the minimum, average and maximum.';
-  else if (ctl.transport === 'usb' && st) verdict = `USB is delivering about ${Math.round(st.hz)} reports a second.`;
+  else if (ctl.transport === 'usb' && st) {
+    const asked = Number($('#target')?.value);
+    verdict = `Measured USB rate: about ${Math.round(st.hz)} reports a second.`;
+    if (asked) verdict += ` The Overclock tab is set to ${asked} Hz.`;
+  }
   $('#testVerdict').textContent = verdict;
   const link = ctl.link;
   const rows = ctl.connected ? [
@@ -712,22 +718,46 @@ async function applyRate() {
     return;
   }
   const hz = Number($('#target').value);
-  if (!SAFE_HZ.includes(hz)) {
+  if (!SAFE_HZ.includes(hz) && !ADVANCED_HZ.includes(hz)) {
+    await alertDialog({ title: 'PadForge will not set that rate', message: `${hz} Hz is not a rate PadForge can set.` });
+    return;
+  }
+  if (hz > 1000 && !S.advanced) {
     await alertDialog({
       title: 'PadForge will not set that rate',
-      message: `${hz} Hz is above 1000 Hz. A DualSense on USB is a full-speed device, and 1000 reports a second is the top PadForge will request.`,
-      detail: 'Going faster needs a different driver that patches Windows USB drivers in memory and usually requires Memory Integrity to be off. PadForge does not do that. The Edge rarely produces new data faster than 1000 Hz. Check the Test tab for the rate you actually have.',
+      message: `${hz} Hz is above 1000 Hz. Turn on Advanced rates if you accept the warning.`,
+      detail: 'Advanced rates patch Windows USB drivers in memory and usually need Memory Integrity off. PadForge will not turn it off. Most Edge controllers cannot produce new data faster than 1000 Hz. The Test tab shows the measured rate.',
     });
     return;
   }
-  let ms;
-  try { ms = intervalForHz(hz); } catch (e) { await alertDialog({ title: 'Cannot apply that rate', message: e.message }); return; }
-  if (!(await confirmDialog({
-    title: `Set the USB rate to ${hz} Hz?`,
-    confirmText: 'Ask for administrator approval',
-    message: `PadForge will ask Windows for administrator permission, then set this controller's USB polling interval to ${ms} ms (${hz} reports a second on full-speed USB).`,
-    detail: 'PadForge includes the signed NoPatch driver. This installs it only if Windows does not already have it, sets the rate, and restarts the controller. It does not patch Windows, does not turn off Memory Integrity, and does not change controller firmware. Only your DualSense is affected.',
-  }))) return;
+  if (hz > 1000) {
+    let mi = { on: false };
+    try { mi = await api.memoryIntegrity(); } catch { mi = { on: false }; }
+    if (mi.on) {
+      await alertDialog({
+        title: 'Turn off Memory Integrity first',
+        message: `${hz} Hz patches Windows USB drivers in memory. Core isolation is on, so Windows will block that driver. Nothing was changed.`,
+        detail: 'PadForge will not turn it off. Open Windows Security, then Device security, then Core isolation, and turn Memory integrity Off. Restart Windows. Then click Apply this rate again.',
+      });
+      return;
+    }
+    if (!(await confirmDialog({
+      title: `Set ${hz} Hz? This patches Windows`,
+      danger: true,
+      confirmText: 'I understand, ask for administrator approval',
+      message: `${hz} Hz uses the included patching driver. It changes the Windows USB drivers in memory. Some anti-cheat games may refuse to run while that is on.`,
+      detail: 'Memory Integrity is off right now. PadForge will not turn it on or off. One administrator prompt installs the driver if needed, sets the rate, and restarts the controller. Revert to default removes the filter, turns the patches off, and puts the NoPatch driver back. Restart Windows after that so patches still in memory are gone. The Test tab shows the measured rate.',
+    }))) return;
+  } else {
+    let ms;
+    try { ms = intervalForHz(hz); } catch (e) { await alertDialog({ title: 'Cannot apply that rate', message: e.message }); return; }
+    if (!(await confirmDialog({
+      title: `Set the USB rate to ${hz} Hz?`,
+      confirmText: 'Ask for administrator approval',
+      message: `PadForge will ask Windows for administrator permission, then set this controller's USB polling interval to ${ms} ms (${hz} reports a second on full-speed USB).`,
+      detail: 'This uses the included NoPatch driver. It does not patch Windows, does not turn off Memory Integrity, and does not change controller firmware. Only your DualSense is affected.',
+    }))) return;
+  }
   const pid = ctl.dev?.productId ?? 0x0df2;
   ctl.hold = true;
   let result;
@@ -736,9 +766,16 @@ async function applyRate() {
     result = await api.applyRate({ hz, pid });
   } finally { ctl.hold = false; }
   log(result.ok ? 'info' : 'warn', `Apply ${hz} Hz: ${result.message}`);
-  if (result.ok) toast('Rate set. Check the Test tab.', 'success', 6000);
-  else toast(result.message, 'error', 7000);
-  await alertDialog({ title: result.ok ? 'Polling rate requested' : 'Polling rate was not changed', message: result.message });
+  if (!result.ok && (result.code === 'memory-integrity' || /Memory Integrity/i.test(result.message || ''))) {
+    toast('Memory Integrity blocked the high-rate driver', 'error', 7000);
+    await alertDialog({ title: 'Turn off Memory Integrity, then try again', message: result.message });
+  } else if (result.ok) {
+    toast('Rate set. Check the Test tab.', 'success', 6000);
+    await alertDialog({ title: 'Polling rate requested', message: result.message });
+  } else {
+    toast(result.message, 'error', 7000);
+    await alertDialog({ title: 'Polling rate was not changed', message: result.message });
+  }
   setTimeout(() => ctl.connect(false).catch(() => {}), 1200);
 }
 
@@ -754,7 +791,7 @@ async function revertRate() {
     title: 'Revert to the controller’s own rate?',
     confirmText: 'Ask for administrator approval',
     message: 'PadForge will remove the hidusbf filter from your DualSense USB device and delete the polling interval it set.',
-    detail: 'The driver service stays installed, in case another device uses it. Controller firmware is not changed. PadForge restarts the controller. Open the Test tab afterward.',
+    detail: 'This also turns off a 2000 Hz or faster patch and puts the NoPatch driver back. Restart Windows once after that so patches still in memory are gone. PadForge does not restart Windows for you. The driver service stays installed. Controller firmware is not changed.',
   }))) return;
   const pid = ctl.dev?.productId ?? 0x0df2;
   ctl.hold = true;
@@ -965,6 +1002,14 @@ $('#benchRun').onclick = runBenchmark;
 $('#scanConflicts').onclick = scanConflicts;
 $('#resetAllData').onclick = resetEverything;
 $('#conflictList').addEventListener('click', e => { if (e.target.closest('[data-fresh=driver]')) showDriverRemoval(); });
+function syncAdvanced() {
+  S.advanced = !!$('#advRates').checked;
+  $$('#target [data-advanced]').forEach(o => { o.disabled = !S.advanced; });
+  if (!S.advanced && Number($('#target').value) > 1000) $('#target').value = '1000';
+  store.set('advanced', S.advanced);
+  store.set('target', Number($('#target').value));
+}
+$('#advRates').onchange = () => { syncAdvanced(); S.ocAtTarget = null; };
 $('#target').onchange = e => { store.set('target', Number(e.target.value)); S.ocAtTarget = null; renderOcGuide(); };
 $('#ocApply').onclick = () => applyRate();
 $('#ocRevert').onclick = () => revertRate();
@@ -1011,7 +1056,11 @@ $('#pname').addEventListener('change', () => { S.work.label = Edge.sanitizeLabel
   buildTester();
   S.bench = store.get('bench', null);
   S.benchBase = store.get('benchBase', null);
-  $('#target').value = String(store.get('target', 1000));
+  S.advanced = !!store.get('advanced', false);
+  $('#advRates').checked = S.advanced;
+  const savedTarget = Number(store.get('target', 1000));
+  $('#target').value = String(!S.advanced && savedTarget > 1000 ? 1000 : savedTarget);
+  syncAdvanced();
   S.baseline = snap();
   history.reset(S.baseline);
   await loadPresets();

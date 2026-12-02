@@ -7,13 +7,16 @@ SweetLow's official Setup.exe states: "This software (hidusbf) written by
 SweetLow in 2004 and distributed as Public Domain binaries." PadForge
 redistributes that public-domain driver under the same terms.
 
-Included files, and only these files:
+Included files, and only these files, from the official zip:
   HIDUSBF_AS.INF
-  amd64_as/hidusbf.sys   (the AMD64_AS\NoPatch build from the official zip)
+  amd64_as/hidusbf.sys   (AMD64_AS\NoPatch — does not patch Windows)
+  patch/hidusbf.sys      (AMD64_AS\4khz-8khz — the patching build)
 
-This is the Memory Integrity compatible build. It does not patch Windows USB
-host drivers. The patching builds are not included. PadForge does not modify
-the driver file. SHA256SUMS is checked before installation.
+The NoPatch build is what 125–1000 Hz uses. It works with Memory Integrity
+left on. The patching build is used only if you turn on Advanced rates
+(2000, 4000, 8000 Hz). That build patches the Windows USB host drivers in
+memory. PadForge does not modify either driver file. SHA256SUMS is checked
+before installation.
 
 Drivers for Windows 8.1 and newer are signed by Battle Beaver Customs
 (https://www.battlebeavercustoms.com/). Earlier signatures were arranged by

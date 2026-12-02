@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('api', {
   openBackupFolder: invoke('backup:folder'),
   saveDiagnostics: invoke('diag:save'),
   ocStatus: invoke('oc:status'),
+  memoryIntegrity: invoke('oc:memoryIntegrity'),
   applyRate: invoke('oc:apply'),
   revertRate: invoke('oc:revert'),
   settings: invoke('settings:get'),

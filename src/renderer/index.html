@@ -12,7 +12,8 @@
   <nav class="tabs" role="tablist" aria-label="Sections">
     <button role="tab" data-view="customize" class="active" aria-selected="true" title="Customize (Ctrl+1)">Customize</button>
     <button role="tab" data-view="overclock" aria-selected="false" tabindex="-1" title="Overclock (Ctrl+2)">Overclock</button>
-    <button role="tab" data-view="device" aria-selected="false" tabindex="-1" title="Device (Ctrl+3)">Device</button>
+    <button role="tab" data-view="test" aria-selected="false" tabindex="-1" title="Test (Ctrl+3)">Test</button>
+    <button role="tab" data-view="device" aria-selected="false" tabindex="-1" title="Device (Ctrl+4)">Device</button>
   </nav>
   <div class="status" id="status" aria-live="polite"></div>
   <button class="btn" id="connect">Connect</button>
@@ -39,17 +40,21 @@
     <aside class="side" aria-label="Profile settings">
       <div class="side-scroll">
         <section class="group">
-          <div class="group-head"><h2>Profile</h2><span class="badge" id="dirty">Unsaved changes</span></div>
-          <p class="help">Your Edge stores four profiles, one per slot. Hold <b>Fn</b> and press the slot's button (for example Fn + Square) to switch to it on the controller. Profiles live on the controller, so they work in every game, on PC and PS5, even with PadForge closed.</p>
-          <label class="field"><span class="flabel">Slot on the controller</span><select id="slot" disabled></select></label>
+          <div class="group-head"><h2 id="profileTitle">Your buttons</h2><span class="badge" id="dirty">Unsaved changes</span></div>
+          <p class="help" id="profileHelp">Save stores these buttons on the controller. The built-in default profile stays as it is.</p>
           <div class="slot-note" id="slotNote"></div>
           <label class="field"><span class="flabel">Name <small id="nameCount">0/40</small></span>
             <input type="text" id="pname" maxlength="40" spellcheck="false" autocomplete="off" placeholder="Profile name"></label>
+          <details class="fold" id="extraProfiles">
+            <summary>Advanced: extra profiles</summary>
+            <p class="help">The controller can keep three more profiles. The built-in default cannot be changed.</p>
+            <label class="field"><span class="flabel">Profile</span><select id="slot" disabled></select></label>
+          </details>
         </section>
 
         <section class="group">
           <div class="group-head"><h2>Quick setups</h2></div>
-          <p class="help">One click sets the sticks and triggers for a play style. Your button assignments and name stay the same. Then click <b>Write to controller</b> to use it.</p>
+          <p class="help">One click sets the sticks and triggers for a play style. Your button assignments and name stay the same. Then click <b>Save to controller</b> to use it.</p>
           <div class="setups" id="setups"></div>
         </section>
 
@@ -90,7 +95,7 @@
 
         <section class="group">
           <div class="group-head"><h2>Presets on this PC</h2></div>
-          <p class="help">Save setups on your PC to reuse later or share as a file. Loading a preset only changes the editor; click Write to controller to put it on the controller.</p>
+          <p class="help">Save setups on your PC to reuse later or share as a file. Loading a preset only changes the editor; click Save to controller to put it on the controller.</p>
           <select id="preset" aria-label="Saved presets"></select>
           <div class="btn-row">
             <button class="btn sm" id="loadPreset" data-icon="download">Load</button>
@@ -113,7 +118,7 @@
         </section>
       </div>
       <div class="actionbar">
-        <button class="btn primary block" id="writeEdge" disabled>Write to controller</button>
+        <button class="btn primary block" id="writeEdge" disabled>Save to controller</button>
         <div class="msg" id="edgeMsg" role="status"></div>
       </div>
     </aside>
@@ -156,21 +161,20 @@
         <div class="card-head"><h2>Overclock over USB</h2><span class="pill" id="ocState">Checking…</span></div>
         <div class="oc-ok" id="ocOk" hidden>
           <div><b id="ocOkTitle">Your controller is already at your target rate.</b>
-          <span>There's nothing to download or install. The overclock steps are only for controllers stuck at a lower rate.</span></div>
+          <span>Nothing to change. The note below is only if you want a different rate.</span></div>
           <button class="btn sm ghost" id="ocShowSteps">Show steps anyway</button>
         </div>
-        <div id="ocSteps">
-        <p class="muted">A stock DualSense reports about 250 times a second over USB. Raising that takes a USB filter driver. PadForge works with <b>hidusbf</b>, the driver controller-overclock guides use. You download and install it yourself; PadForge never installs drivers.</p>
+        <p class="muted">A stock DualSense reports about 250 times a second over USB. The Edge is often already near 1000. Pick a rate and click <b>Apply this rate</b>. One administrator prompt installs the included driver if needed, sets the rate on your DualSense only, and restarts the controller. 125–1000 Hz uses the NoPatch driver, so Memory Integrity can stay on.</p>
+        <label class="opt-check"><input type="checkbox" id="advRates"><span><b>Advanced rates</b><small>Unlocks 2000, 4000 and 8000 Hz. These use hidusbf’s patching driver, which changes Windows USB drivers in memory. You must confirm a warning. Memory Integrity usually has to be off, and PadForge will not turn it off for you.</small></span></label>
         <div class="target-row"><span>Target rate</span>
-          <select id="target"><option value="500">500 Hz</option><option value="1000">1000 Hz</option><option value="2000">2000 Hz</option><option value="4000">4000 Hz</option><option value="8000">8000 Hz</option></select></div>
-        <p class="hint">Above 1000 Hz only works if your controller connects at USB high speed and can produce new data that fast. After overclocking, compare the two numbers at the top. If <b>Fresh data from the controller</b> stays lower than <b>Reports received</b>, the extra reports only repeat old data.</p>
-        <ol class="steps">
-          <li><div><b>Download hidusbf</b> and unzip it to a permanent folder.</div><button class="btn sm" id="getTool" data-icon="external">Open download page</button></li>
-          <li><div><b>Point PadForge at Setup.exe</b> from that folder. <span class="muted path" id="toolPath"></span></div><button class="btn sm" id="pickTool" data-icon="folder">Locate Setup.exe</button></li>
-          <li><div><b>Run the tool</b> and approve the admin prompt. Tick <i>Show all devices</i>, select your DualSense (VID <code>054C</code>), tick <i>Filter on device</i>, choose your target rate, then click <i>Install service</i> and <i>Restart</i>.</div><button class="btn sm primary" id="launchTool" data-icon="play" disabled>Open overclock tool</button></li>
-          <li><div><b>Replug the controller</b>, then run the benchmark above to confirm the new rate.</div></li>
-        </ol>
-        <p class="hint">Windows Memory Integrity can block unsigned drivers; hidusbf's readme explains the options. Overclocking only affects USB, and you can undo it from the same tool.</p>
+          <select id="target"><option value="125">125 Hz</option><option value="250">250 Hz</option><option value="500">500 Hz</option><option value="1000" selected>1000 Hz</option><option value="2000" data-advanced disabled>2000 Hz</option><option value="4000" data-advanced disabled>4000 Hz</option><option value="8000" data-advanced disabled>8000 Hz</option></select></div>
+        <div class="btn-row">
+          <button class="btn primary sm" id="ocApply" data-icon="bolt">Apply this rate</button>
+          <button class="btn sm" id="ocRevert" data-icon="reset">Revert to default</button>
+        </div>
+        <p class="hint">You should not need to unplug the USB-C cable. If the <b>Test</b> tab still shows the old measured rate, unplug it once and plug it back in. <b>Revert to default</b> removes the filter, turns the USB patches off, and puts the NoPatch driver back.</p>
+        <div id="ocSteps">
+        <p class="hint">Apply only changes your DualSense or DualSense Edge. Other USB devices are left alone. Revert to default removes the filter from the controller. The driver service stays installed so a mouse or another device that already uses it is not broken.</p>
         </div>
       </div>
 
@@ -179,6 +183,55 @@
           <div class="btn-row" style="margin:0"><button class="btn sm" id="scanConflicts" data-icon="refresh">Check again</button><button class="btn sm danger" id="resetAllData" data-icon="reset">Reset everything…</button></div></div>
         <p class="help">Other overclocking or controller apps can leave an old overclock behind, or grab the controller so PadForge can't use it. This checks your PC for them. <b>Reset everything</b> wipes PadForge's saved settings and can put your controller's profiles back to default, so you start clean.</p>
         <ul class="checks" id="conflictList"><li class="muted">Checking…</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Test ============ -->
+  <section class="view" id="view-test" role="tabpanel">
+    <div class="page">
+      <div class="card">
+        <div class="card-head"><h2>Connection</h2><span class="muted" id="testModel">No controller</span></div>
+        <div class="conn" id="testConn"><div><b>No controller</b><span>Plug the DualSense Edge into a USB-C port with a data cable.</span></div></div>
+        <p class="help">Overclocking changes how often the controller talks to Windows over <b>USB</b>. A Bluetooth connection keeps its own rate. Profiles saved on the controller work on either connection.</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Polling rate</h2><span class="muted">Live</span></div>
+        <p class="help">These numbers are measured from the packets your PC actually receives, not the rate you picked. Minimum, average and maximum use the last four complete seconds. After Apply, this is where you see whether 1000 or 4000 really took effect.</p>
+        <div class="hz-row">
+          <div class="hz"><div><span id="testHz">—</span><small>Hz</small></div><p>Right now</p></div>
+          <div class="hz alt"><div><span id="testFresh">—</span><small>Hz</small></div><p>Fresh data from the controller</p></div>
+        </div>
+        <div class="rate-trio" id="testTrio">
+          <div><small>Minimum</small><span id="testMin">—</span><small>reports / second</small></div>
+          <div><small>Average</small><span id="testAvg">—</span><small>reports / second</small></div>
+          <div><small>Maximum</small><span id="testMax">—</span><small>reports / second</small></div>
+        </div>
+        <p class="hint" id="testGaps">Gap between reports: —</p>
+        <p class="verdict" id="testVerdict">Connect a controller. Move a stick if the numbers stay blank.</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>What PadForge sees</h2></div>
+        <p class="help">Use this after a write or an overclock. It shows the controller Windows opened, the last input bytes, and the HID reports PadForge sent or read.</p>
+        <dl class="kv" id="testInfo"></dl>
+        <p class="test-label">Paddle check</p>
+        <p class="hint">Press a back paddle. This is the button the controller is sending. A saved paddle shows up as the button you chose, such as Square.</p>
+        <p class="mono" id="paddleNow">Waiting for a press.</p>
+        <p class="hint" id="paddleHint" hidden></p>
+        <p class="mono" id="testRaw">—</p>
+        <p class="test-label">Last overclock attempt</p>
+        <p class="mono" id="testOc">No overclock attempt yet.</p>
+        <p class="test-label">Recent HID reports</p>
+        <ul class="trace" id="testTrace"><li>None yet.</li></ul>
+        <div class="btn-row"><button class="btn sm" id="copyDiag" type="button">Copy diagnostics</button></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Background</h2></div>
+        <p class="help">Profiles live on the controller, so games keep them even if you quit PadForge. Leave it in the tray if you want the test screen and the overclock one click away.</p>
+        <div class="opt-list">
+          <label class="opt-check"><input type="checkbox" id="setTray"><span><b>Keep running when the window is closed</b><small>The window hides and the PadForge icon stays in the system tray. Quit is on that icon's menu.</small></span></label>
+          <label class="opt-check"><input type="checkbox" id="setLogin"><span><b>Start PadForge when Windows starts</b><small>Opens in the tray when you sign in. This does not need administrator approval. The overclock driver is separate.</small></span></label>
+        </div>
       </div>
     </div>
   </section>

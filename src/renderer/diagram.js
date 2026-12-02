@@ -57,6 +57,7 @@ function art() {
     <circle class="part key" cx="500" cy="312" r="9"/>
     <rect class="part" x="490" y="337" width="20" height="7" rx="3.5"/>
     <rect class="part faint" x="410" y="368" width="16" height="7" rx="3.5"/><rect class="part faint" x="574" y="368" width="16" height="7" rx="3.5"/>
+    <text class="fn-label" x="418" y="390" text-anchor="middle">Fn</text><text class="fn-label" x="582" y="390" text-anchor="middle">Fn</text>
     ${[488, 494, 500, 506, 512].map(x => `<circle class="dot-grille" cx="${x}" cy="360" r="1.4"/>`).join('')}
     <path class="body" d="${BACK}"/>
     <path class="part faint" d="${BACK_TRIG}"/><path class="part faint" d="${mirror(BACK_TRIG)}"/>

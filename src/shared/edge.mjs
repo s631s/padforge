@@ -11,8 +11,23 @@ export const SLOTS = Object.freeze([
   { readId: 0x73, selector: 0x60, key: 'SQUARE', name: 'Fn + Square' },
   { readId: 0x76, selector: 0x61, key: 'CROSS', name: 'Fn + Cross' },
   { readId: 0x79, selector: 0x62, key: 'CIRCLE', name: 'Fn + Circle' },
-  { readId: 0x70, selector: 0x63, key: 'TRIANGLE', name: 'Fn + Triangle' },
+  // Sony's built-in default. Firmware 0100008b rejects feature report 0x63, and there is
+  // no HID command that reports or changes which profile the controller is using.
+  { readId: 0x70, selector: 0x63, key: 'TRIANGLE', name: 'Fn + Triangle', readOnly: true },
 ]);
+
+/** Write target for Your buttons: the first custom profile. The built-in default is never written. */
+export const SAVE_SELECTOR = 0x60;
+/** Built-in default profile. The controller rejects writes to this report. */
+export const FIXED_SELECTOR = 0x63;
+
+const FACE = { SQUARE: 'Square', CROSS: 'Cross', CIRCLE: 'Circle' };
+
+/** How to select a saved custom profile. Does not claim the choice survives unplug or power-off. */
+export function switchHint(slot) {
+  const face = FACE[slot?.key] || 'Square';
+  return `Hold the small Fn button under the left thumbstick and tap ${face} once. The controller keeps using these buttons after that, so you only need to do it once while it stays on. If you turn it off or unplug it and the old buttons come back, do this once more.`;
+}
 
 /** Stick response presets: [name, modifier byte, 6 x [initial, step]]. The 6 values are three (x, y) curve points. */
 export const CURVES = Object.freeze([
@@ -136,8 +151,28 @@ function finalize(selector, b0, b1, b2) {
   return [b0, b1, b2];
 }
 
-/** Build the three write buffers for a slot from its read chunks plus the edited profile. */
-export function buildWrite(slot, edit) {
+/** 48-bit little-endian save time, milliseconds, at part 2 bytes 34–39. The controller stores this. */
+export function writeSavedAt(b2, ms) {
+  let ts = Math.max(0, Math.floor(Number(ms) || 0));
+  for (let i = 0; i < 6; i++) { b2[34 + i] = ts % 256; ts = Math.floor(ts / 256); }
+}
+
+/** A new slot has no profile id. Fill one so the controller treats the write as a real profile. */
+function ensureProfileId(b1, savedAt) {
+  for (let i = 28; i < 44; i++) if (b1[i]) return;
+  let x = (Math.floor(savedAt) || 1) >>> 0;
+  for (let i = 0; i < 16; i++) {
+    x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+    b1[28 + i] = x & 0xff;
+  }
+}
+
+/**
+ * Build the three write buffers for a slot from its read chunks plus the edited profile.
+ * An empty slot (part 0 byte 1 = 16) is a valid base: the headers below mark it in use.
+ * `savedAt` is milliseconds since epoch, written into the profile so the controller records a new save.
+ */
+export function buildWrite(slot, edit, { savedAt = Date.now() } = {}) {
   const p = validateProfile(edit);
   if (!p.label) throw new Error('Give the profile a name first');
   const [b0, b1, b2] = slot.chunks.map(c => Uint8Array.from(c));
@@ -157,6 +192,8 @@ export function buildWrite(slot, edit) {
   });
   [b2[4], b2[5]] = p.triggers[0];
   [b2[6], b2[7]] = p.triggers[1];
+  ensureProfileId(b1, savedAt);
+  writeSavedAt(b2, savedAt);
   return finalize(slot.selector, b0, b1, b2);
 }
 
@@ -193,9 +230,9 @@ function differences(want, got) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-/** Write a profile to an assigned slot, then read it back (with retries) until it matches. */
+/** Write a profile, creating the slot if it is empty, then read it back until it matches. */
 export async function writeProfile(dev, slot, edit, { attempts = 6, delayMs = 250 } = {}) {
-  if (!slot.assigned) throw new Error(`${slot.name} is empty. Create a profile there in PlayStation Accessories first`);
+  if (slot.readOnly || slot.selector === FIXED_SELECTOR) throw new Error('The controller rejects changes to its built-in default profile.');
   const bufs = buildWrite(slot, edit);
   await sendChunks(dev, slot.selector, bufs);
   const want = decode(bufs);
@@ -214,5 +251,6 @@ export async function restoreSlot(dev, saved) {
   if (saved.chunks[0][1] === 16) throw new Error('Backup slot is empty');
   const slot = SLOTS.find(s => s.selector === saved.selector);
   if (!slot) throw new Error('Unknown slot in backup');
+  if (slot.readOnly || slot.selector === FIXED_SELECTOR) throw new Error('The controller rejects changes to its built-in default profile.');
   await sendChunks(dev, slot.selector, finalize(slot.selector, ...saved.chunks.map(c => Uint8Array.from(c))));
 }

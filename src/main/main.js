@@ -1,9 +1,11 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, nativeImage, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { execFile } = require('child_process');
 const { summarizePnp } = require('../shared/pnp.mjs');
+const { anticheatFromTasklist } = require('../shared/anticheat.mjs');
+const { applyOverclock, revertOverclock, memoryIntegrity } = require('./overclock-win.js');
 
 const SONY_VID = 0x054c;
 const SELFTEST = process.env.PADFORGE_SELFTEST === '1';
@@ -34,10 +36,29 @@ const stateFile = () => data('window.json');
 const readJson = (f, fallback) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return fallback; } };
 const writeJson = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v, null, 2)); };
 
-let win = null, dirty = false, forceClose = false;
+let win = null, tray = null, dirty = false, forceClose = false, quitting = false;
+const skipHid = new Set();
+const DEFAULT_SETTINGS = { openAtLogin: false, closeToTray: true, toldTray: false };
+const settingsFile = () => data('settings.json');
+const settings = { ...DEFAULT_SETTINGS };
+function loadSettings() { Object.assign(settings, DEFAULT_SETTINGS, readJson(settingsFile(), {})); }
+function saveSettings() { writeJson(settingsFile(), settings); }
+function scoreHid(d) {
+  let score = d.vendorId === SONY_VID ? 1 : 0;
+  if (d.productId === 0x0df2) score += 10;
+  else if (d.productId === 0x0ce6) score += 5;
+  const cols = d.collections || [];
+  const feats = cols.flatMap(c => (c.featureReports || []).map(r => r.reportId));
+  const inputs = cols.flatMap(c => (c.inputReports || []).map(r => r.reportId));
+  if (feats.includes(0x73) || feats.includes(0x70)) score += 100;
+  if (feats.includes(0x20)) score += 40;
+  if (inputs.includes(0x01)) score += 20;
+  return score;
+}
 
 function createWindow() {
   const b = SELFTEST ? {} : readJson(stateFile(), {});
+  const startHidden = !SELFTEST && process.argv.includes('--hidden');
   win = new BrowserWindow({
     width: b.width || 1380, height: b.height || 900, x: b.x, y: b.y, minWidth: 1180, minHeight: 760,
     backgroundColor: '#060b1d', title: 'PadForge', icon: path.join(__dirname, 'assets', 'icon.png'),
@@ -47,7 +68,7 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false,
-      backgroundThrottling: !SELFTEST, offscreen: SELFTEST,
+      backgroundThrottling: false, offscreen: SELFTEST,
     },
   });
   if (app.isPackaged) Menu.setApplicationMenu(null);   // no reload / devtools shortcuts in the shipped app
@@ -57,8 +78,14 @@ function createWindow() {
   const ses = win.webContents.session;
   ses.on('select-hid-device', (event, details, callback) => {
     event.preventDefault();
-    const dev = details.deviceList.find(d => d.vendorId === SONY_VID && d.productId === 0x0df2)
-      || details.deviceList.find(d => d.vendorId === SONY_VID);
+    let list = details.deviceList.filter(d => d.vendorId === SONY_VID);
+    const fresh = list.filter(d => !skipHid.has(d.deviceId));
+    if (fresh.length) list = fresh;
+    list.sort((a, b) => scoreHid(b) - scoreHid(a));
+    const dev = list[0];
+    log('info', dev
+      ? `HID choose ${dev.productName || 'Sony'} pid ${dev.productId} score ${scoreHid(dev)}`
+      : 'HID choose: no Sony device in the picker');
     callback(dev ? dev.deviceId : '');
   });
   ses.setPermissionCheckHandler((_wc, perm) => perm === 'hid');
@@ -69,18 +96,24 @@ function createWindow() {
   win.webContents.on('render-process-gone', (_e, d) => log('error', `renderer gone: ${d.reason}`));
 
   if (!SELFTEST) {
-    win.once('ready-to-show', () => { if (b.maximized) win.maximize(); win.show(); });
+    win.once('ready-to-show', () => { if (b.maximized) win.maximize(); if (!startHidden) win.show(); });
     win.on('close', async e => {
       try { writeJson(stateFile(), { ...win.getNormalBounds(), maximized: win.isMaximized() }); } catch { /* ignore */ }
+      if (!quitting && settings.closeToTray) {
+        e.preventDefault();
+        win.hide();
+        noteTray();
+        return;
+      }
       if (!dirty || forceClose) return;
       e.preventDefault();
       const r = await dialog.showMessageBox(win, {
         type: 'warning', title: 'PadForge', noLink: true, defaultId: 1, cancelId: 1,
         buttons: ['Discard changes', 'Keep editing'],
         message: 'You have unsaved changes',
-        detail: 'Your edits have not been written to the controller. Close PadForge anyway?',
+        detail: 'Your edits have not been written to the controller. Quit PadForge anyway?',
       });
-      if (r.response === 0) { forceClose = true; win.close(); }
+      if (r.response === 0) { forceClose = true; quitting = true; win.close(); }
     });
   }
   win.loadFile(path.join(__dirname, 'index.html'));
@@ -138,6 +171,12 @@ ipcMain.handle('backup:open', async () => {
 ipcMain.handle('backup:folder', () => { fs.mkdirSync(data('edge-backups'), { recursive: true }); return shell.openPath(data('edge-backups')); });
 
 // Diagnostics
+ipcMain.handle('diag:copy', () => {
+  const text = tailLog(400).join('\n') || 'PadForge log is empty.';
+  clipboard.writeText(text);
+  log('info', 'Copied diagnostics to the clipboard');
+  return true;
+});
 ipcMain.handle('diag:save', async (_e, payload) => {
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
   const r = await dialog.showSaveDialog(win, {
@@ -149,15 +188,42 @@ ipcMain.handle('diag:save', async (_e, payload) => {
   return r.filePath;
 });
 
-// Overclock helper (hidusbf is downloaded and run by the user; PadForge never installs drivers itself)
-ipcMain.handle('oc:pickTool', async () => {
-  const r = await dialog.showOpenDialog(win, { title: 'Locate hidusbf Setup.exe', properties: ['openFile'], filters: [{ name: 'Program', extensions: ['exe'] }] });
-  return r.canceled ? null : r.filePaths[0];
+ipcMain.on('hid:reject', (_e, id) => { if (typeof id === 'string' && id) skipHid.add(id); });
+ipcMain.handle('settings:get', () => ({ ...settings }));
+ipcMain.handle('settings:update', (_e, patch) => {
+  if (!patch || typeof patch !== 'object') return { ...settings };
+  if ('closeToTray' in patch) settings.closeToTray = !!patch.closeToTray;
+  if ('toldTray' in patch) settings.toldTray = !!patch.toldTray;
+  if ('openAtLogin' in patch) {
+    settings.openAtLogin = !!patch.openAtLogin;
+    if (process.platform === 'win32') {
+      app.setLoginItemSettings({ openAtLogin: settings.openAtLogin, args: settings.openAtLogin ? ['--hidden'] : [] });
+    }
+  }
+  saveSettings();
+  log('info', `Settings closeToTray=${settings.closeToTray} openAtLogin=${settings.openAtLogin}`);
+  return { ...settings };
 });
-ipcMain.handle('oc:launch', (_e, exe) => {
-  if (typeof exe !== 'string' || !/\.exe$/i.test(exe) || !fs.existsSync(exe)) return 'The overclock tool was not found. Locate Setup.exe again.';
-  log('info', `Opening overclock tool ${exe}`);
-  return shell.openPath(exe);
+ipcMain.handle('oc:memoryIntegrity', () => memoryIntegrity());
+function focusForAdminPrompt() {
+  if (!win || win.isDestroyed()) return;
+  if (!win.isVisible()) win.show();
+  win.focus();
+}
+ipcMain.handle('oc:apply', async (_e, req) => {
+  const hz = Number(req?.hz), pid = req?.pid;
+  log('info', `Overclock apply requested: ${hz} Hz pid ${pid}`);
+  focusForAdminPrompt();
+  const result = await applyOverclock({ hz, pid });
+  log(result.ok ? 'info' : 'warn', `Overclock apply${result.code ? ` [${result.code}]` : ''}: ${result.message}`);
+  return result;
+});
+ipcMain.handle('oc:revert', async (_e, req) => {
+  log('info', `Overclock revert requested pid ${req?.pid}`);
+  focusForAdminPrompt();
+  const result = await revertOverclock({ pid: req?.pid });
+  log(result.ok ? 'info' : 'warn', `Overclock revert${result.code ? ` [${result.code}]` : ''}: ${result.message}`);
+  return result;
 });
 ipcMain.handle('oc:status', () => new Promise(resolve => {
   execFile('sc.exe', ['query', 'hidusbf'], { windowsHide: true }, (err, stdout) => {
@@ -181,13 +247,13 @@ const serviceState = async name => {
 };
 ipcMain.handle('sys:conflicts', async () => {
   if (SELFTEST) {
-    return { apps: [{ name: 'DS4Windows' }], services: { hidusbf: 'running', HidHide: 'not-installed', ViGEmBus: 'installed' } };
+    return { apps: [{ name: 'DS4Windows' }], services: { hidusbf: 'running', HidHide: 'not-installed', ViGEmBus: 'installed' }, anticheat: [] };
   }
-  const tasks = (await run('tasklist.exe', ['/fo', 'csv', '/nh'])).toLowerCase();
-  const running = new Set([...tasks.matchAll(/^"([^"]+)"/gm)].map(m => m[1]));
+  const tasks = await run('tasklist.exe', ['/fo', 'csv', '/nh']);
+  const running = new Set([...tasks.toLowerCase().matchAll(/^"([^"]+)"/gm)].map(m => m[1]));
   const apps = CONFLICT_APPS.filter(a => a.exe.some(e => running.has(e))).map(a => ({ name: a.name }));
   const [hidusbf, HidHide, ViGEmBus] = await Promise.all(['hidusbf', 'HidHide', 'ViGEmBus'].map(serviceState));
-  return { apps, services: { hidusbf, HidHide, ViGEmBus } };
+  return { apps, services: { hidusbf, HidHide, ViGEmBus }, anticheat: anticheatFromTasklist(tasks) };
 });
 
 // What Windows itself sees (HID entries for Sony devices and game controllers). Read-only.
@@ -197,6 +263,56 @@ ipcMain.handle('sys:usbScan', async () => {
   const out = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps]);
   try { return summarizePnp(JSON.parse(out || '[]')); } catch { return []; }
 });
+
+function showWindow(view) {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  if (view) win.webContents.send('nav', view);
+}
+function noteTray() {
+  if (!tray || settings.toldTray || process.platform !== 'win32') return;
+  settings.toldTray = true;
+  saveSettings();
+  try {
+    tray.displayBalloon({
+      title: 'PadForge is still running',
+      content: 'The window is closed. Profiles already on the controller keep working. Open PadForge from this icon.',
+    });
+  } catch { /* balloons are optional */ }
+}
+async function quitFromTray() {
+  if (dirty && win) {
+    win.show();
+    const r = await dialog.showMessageBox(win, {
+      type: 'warning', title: 'PadForge', noLink: true, defaultId: 1, cancelId: 1,
+      buttons: ['Discard changes', 'Keep editing'],
+      message: 'You have unsaved changes',
+      detail: 'Your edits have not been written to the controller. Quit PadForge anyway?',
+    });
+    if (r.response !== 0) return;
+    forceClose = true;
+  }
+  quitting = true;
+  app.quit();
+}
+function createTray() {
+  if (SELFTEST || tray) return;
+  const iconPath = path.join(__dirname, 'assets', 'icon.png');
+  let image = nativeImage.createFromPath(iconPath);
+  if (image.isEmpty()) return;
+  image = image.resize({ width: 16, height: 16 });
+  tray = new Tray(image);
+  tray.setToolTip('PadForge');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open PadForge', click: () => showWindow() },
+    { label: 'Test polling rate', click: () => showWindow('test') },
+    { type: 'separator' },
+    { label: 'Quit', click: () => { quitFromTray(); } },
+  ]));
+  tray.on('double-click', () => showWindow());
+}
 
 /* ---------------- self-test (PADFORGE_SELFTEST=1) ---------------- */
 const consoleLog = [];
@@ -214,14 +330,19 @@ ipcMain.on('selftest:done', (_e, result) => {
 /* ---------------- lifecycle ---------------- */
 if (!SELFTEST && !app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.on('second-instance', () => showWindow());
   app.setAppUserModelId('local.padforge');
   app.whenReady().then(() => {
+    if (!SELFTEST) loadSettings();
+    if (!SELFTEST && process.platform === 'win32' && settings.openAtLogin) {
+      app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
+    }
     createWindow();
+    createTray();
     if (SELFTEST) {
       win.webContents.on('console-message', (e, ...a) => consoleLog.push(`[${e.level ?? a[0]}] ${e.message ?? a[1]}`));
       setTimeout(() => { consoleLog.push('TIMEOUT'); app.exit(2); }, 60000);
     }
   });
-  app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', () => { if (quitting || !settings.closeToTray || SELFTEST) app.quit(); });
 }

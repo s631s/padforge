@@ -1,17 +1,17 @@
 {
   "name": "padforge",
   "productName": "PadForge",
-  "version": "1.3.1",
+  "version": "1.5.4",
   "description": "DualSense Edge profile editor, button remapper and polling-rate tool",
   "author": "PadForge",
   "license": "MIT",
-  "homepage": "https://github.com/process631/padforge",
+  "homepage": "https://github.com/s631s/padforge",
   "repository": {
     "type": "git",
-    "url": "https://github.com/process631/padforge.git"
+    "url": "https://github.com/s631s/padforge.git"
   },
   "bugs": {
-    "url": "https://github.com/process631/padforge/issues"
+    "url": "https://github.com/s631s/padforge/issues"
   },
   "main": "build/app/main.js",
   "scripts": {
@@ -41,6 +41,10 @@
       {
         "from": "THIRD_PARTY_NOTICES.txt",
         "to": "THIRD_PARTY_NOTICES.txt"
+      },
+      {
+        "from": "third_party/hidusbf",
+        "to": "hidusbf"
       }
     ],
     "electronFuses": {

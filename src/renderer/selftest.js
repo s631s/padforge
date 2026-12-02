@@ -40,7 +40,8 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
     check('hides the connection banner once connected', getComputedStyle($('#banner')).display === 'none');
     check('reads all four profile slots', S.slots?.length === 4 && S.slots.filter(s => s.assigned).length === 2);
     check('verifies profile checksums', S.slots.filter(s => s.assigned).every(s => s.crcOk === true));
-    check('loads the first used slot', S.work.label === 'Mock', S.work.label);
+    check('loads your buttons from the first custom profile', S.selector === 0x60 && S.work.label === 'Mock', `${S.selector} ${S.work.label}`);
+    check('shows your buttons and hides the profile list', /Your buttons/.test($('#profileTitle').textContent) && !$('#extraProfiles').open && $('#slot').closest('#extraProfiles'), $('#profileTitle').textContent);
     const fps = [...$('#slot').options].find(o => o.textContent.includes('FPS'));
     check('escapes HTML in profile names', fps && fps.textContent.includes('<i>FPS</i>'), fps?.textContent);
 
@@ -86,6 +87,9 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
     await answer('confirm');
     await until(() => /verified|failed/i.test($('#edgeMsg').textContent), 8000);
     check('write is verified by read-back', /verified/i.test($('#edgeMsg').textContent), $('#edgeMsg').textContent);
+    check('explains the one Fn press', /thumbstick/.test($('#edgeMsg').textContent) && /Square/.test($('#edgeMsg').textContent) && !/takes effect immediately/.test($('#edgeMsg').textContent), $('#edgeMsg').textContent);
+    await until(() => /thumbstick/.test($('.modal-backdrop')?.textContent || ''), 3000);
+    await answer('confirm');
     const d = slotData(0x73);
     check('controller has the remapped buttons', d.map[WIRE.CROSS] === WIRE.TRIANGLE && d.map[WIRE.TRIANGLE] === WIRE.CROSS && d.map[WIRE.PADL] === WIRE.SQUARE, d.map.join(','));
     check('controller has the Unicode name', d.label === 'Café ☆ Pro', d.label);
@@ -93,28 +97,33 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
     check('controller has the trigger ranges', d.triggers.flat().join() === '20,230,0,200', d.triggers.flat().join());
     check('profile checksum is valid after the write', d.crcOk);
     check('unknown bytes survive the write', mock.reports[0x75][28] === 0xc0);
-    check('other slots are untouched', slotData(0x70).label === '<i>FPS</i>');
+    check('the built-in default profile is not written', slotData(0x70).label === '<i>FPS</i>');
     check('unsaved badge clears after the write', !$('#dirty').classList.contains('show'));
 
     // Unsaved-changes guard
     set('#pname', 'Unsaved edit');
-    set('#slot', 0x63, ['change']);
+    set('#slot', 0x61, ['change']);
     await answer('cancel');
     check('asks before discarding edits', S.selector === 0x60 && S.work.label === 'Unsaved edit', `${S.selector} ${S.work.label}`);
-    set('#slot', 0x63, ['change']);
+    set('#slot', 0x61, ['change']);
     await answer('confirm');
-    check('discarding loads the other slot', S.selector === 0x63 && S.work.label === '<i>FPS</i>', S.work.label);
+    check('discarding loads the other slot', S.selector === 0x61 && S.work.label === '', S.work.label);
 
-    // Empty slot
+    // Empty slot can be created on the controller, without PlayStation Accessories.
     set('#slot', 0x61, ['change']);
     await wait(100);
-    check('empty slots cannot be written', $('#writeEdge').disabled && /empty/i.test($('#slotNote').textContent));
+    check('empty slot can be created', !$('#writeEdge').disabled && /empty/i.test($('#slotNote').textContent), $('#slotNote').textContent);
+    set('#pname', 'Created');
+    $('#writeEdge').click();
+    await answer('confirm');
+    await until(() => /verified|failed/i.test($('#edgeMsg').textContent), 8000);
+    check('writing an empty slot creates the profile', /verified/i.test($('#edgeMsg').textContent) && slotData(0x76).label === 'Created', $('#edgeMsg').textContent + ' / ' + slotData(0x76).label);
 
     // Corrupted data is flagged and needs explicit confirmation
-    mock.corruptCrc(0x70);
+    mock.corruptCrc(0x73);
     $('#readEdge').click();
-    await until(() => !S.busy && S.slots?.find(s => s.selector === 0x63)?.crcOk === false);
-    set('#slot', 0x63, ['change']);
+    await until(() => !S.busy && S.slots?.find(s => s.selector === 0x60)?.crcOk === false);
+    set('#slot', 0x60, ['change']);
     await wait(100);
     check('flags unrecognized profile data', /checksum/i.test($('#slotNote').textContent), $('#slotNote').textContent);
     const writes = mock.device.featureWrites;
@@ -123,10 +132,21 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
     check('warns before writing unrecognized data', /Unrecognized/i.test($('.modal-backdrop h2')?.textContent));
     await answer('cancel');
     check('cancel leaves the controller untouched', mock.device.featureWrites === writes);
+    mock.corruptCrc(0x73);
+    $('#readEdge').click();
+    await until(() => !S.busy && S.slots?.find(s => s.selector === 0x60)?.crcOk === true);
+    set('#slot', 0x63, ['change']);
+    await wait(100);
+    const lockedWrites = mock.device.featureWrites;
+    check('will not write the locked default profile', $('#writeEdge').disabled && /rejects changes/i.test($('#slotNote').textContent), $('#slotNote').textContent + ' / disabled=' + $('#writeEdge').disabled);
+    $('#writeEdge').click();
+    await wait(150);
+    check('a click on the locked profile sends nothing', mock.device.featureWrites === lockedWrites);
 
     // Presets
     set('#slot', 0x60, ['change']);
     await wait(100);
+    set('#pname', 'Café ☆ Pro');
     $('#savePreset').click();
     await until(() => S.presets.length === 1);
     check('saves a preset', S.presets[0]?.label === 'Café ☆ Pro', S.presets[0]?.label);
@@ -163,7 +183,7 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
     check('finds conflicting apps and overclock drivers', /DS4Windows is running/.test($('#conflictList').textContent) && /hidusbf/.test($('#conflictList').textContent), $('#conflictList').textContent);
     $('[data-fresh=driver]').click();
     await until(() => $('.modal-backdrop'));
-    check('explains how to remove the driver safely', /Uninstall service/.test($('.modal-backdrop').textContent));
+    check('explains how to remove the overclock', /Revert to default/.test($('.modal-backdrop').textContent), $('.modal-backdrop').textContent);
     await answer('confirm');
     $('#fresh').scrollIntoView();
     await shot('fresh-start');
@@ -177,7 +197,7 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
     await until(() => /Reset PadForge settings/.test($('#toasts').textContent), 10000);
     const reset = slotData(0x73);
     check('reset puts controller profiles back to default', reset.map.every((v, i) => v === i) && reset.triggers.flat().join() === '0,255,0,255' && reset.sticks.every(s => s.preset === 0) && reset.label === 'Café ☆ Pro', JSON.stringify({ map: reset.map, label: reset.label }));
-    check('reset leaves unrecognized profiles alone', slotData(0x70).label === '<i>FPS</i>');
+    check('reset leaves the built-in default alone', slotData(0x70).label === '<i>FPS</i>');
     check('reset clears saved settings and presets', !S.bench && S.presets.length === 0 && /Run a test/.test($('#benchOut').textContent));
 
     // Full-speed badge (simulated controller switched to 1000 Hz)
@@ -185,12 +205,22 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
     mock.setRate(1000);
     await until(() => !$('#speedBadge').hidden, 8000);
     check('shows the full-speed badge at 1000 Hz', /Full speed: 1000 Hz/.test($('#sbTitle').textContent) && /4× faster/.test($('#sbText').textContent) && /every 1 ms/.test($('#sbText').textContent), `${$('#sbTitle').textContent} | ${$('#sbText').textContent}`);
+    showView('test');
+    await until(() => /USB/.test($('#testConn').textContent) && Number($('#testHz').textContent) > 900, 5000);
+    check('test screen shows USB and the live rate', /USB/.test($('#testConn').textContent) && /USB-C/.test($('#testConn').textContent) && Number($('#testHz').textContent) > 900, `${$('#testConn').textContent} ${$('#testHz').textContent}`);
+    await until(() => Number($('#testMin').textContent) > 0 && Number($('#testMax').textContent) > 0, 6000);
+    check('test screen shows min, average and max', Number($('#testMin').textContent) > 0 && Number($('#testAvg').textContent) > 0 && Number($('#testMax').textContent) > 0, [$('#testMin').textContent, $('#testAvg').textContent, $('#testMax').textContent].join('/'));
+    check('test screen lists the HID reports that were sent', /feature/.test($('#testTrace').textContent), $('#testTrace').textContent.slice(0, 180));
+    await until(() => !$('#paddleHint').hidden && /thumbstick/.test($('#paddleHint').textContent), 4000);
+    check('paddle check explains the Fn press when a paddle is unchanged', /Square/.test($('#paddleHint').textContent), $('#paddleHint').textContent);
+    await shot('test');
     check('shows the measured rate in the header', /1000 Hz/.test($('#status').textContent), $('#status').textContent);
     document.querySelector('#view-overclock .page').scrollTop = 0;
     await shot('full-speed');
+    showView('overclock');
     set('#target', 4000, ['change']);
     await wait(700);
-    check('explains that 4000 Hz needs a driver and may not be possible', /can't raise the rate by itself/.test($('#verdict').textContent) && /1000 Hz/.test($('#verdict').textContent), $('#verdict').textContent);
+    check('explains that 4000 Hz is above the full-speed limit', /will not apply it/.test($('#verdict').textContent) && /1000 Hz/.test($('#verdict').textContent), $('#verdict').textContent);
     set('#target', 1000, ['change']);
     mock.setRate(250);
     await until(() => $('#speedBadge').hidden, 8000);
@@ -198,6 +228,7 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
 
     // Disconnect
     showView('customize');
+    set('#pname', 'Café ☆ Pro');
     mock.disconnect();
     await wait(400);
     check('handles a disconnect', !ctl.connected && $('#writeEdge').disabled && /No controller/.test($('#status').textContent));

@@ -1,5 +1,6 @@
 // Polling-rate measurement. Two clocks: when the PC received each report, and the controller's own
 // sensor timestamp (1/3 microsecond units), which shows how often the controller actually produced fresh data.
+import { secondRates } from '../shared/rate.mjs';
 
 export class PollMeter {
   constructor(capacity = 8192) {
@@ -56,6 +57,12 @@ export class PollMeter {
       const a = analyze(r);
       resolve(a && { ...a, durationMs: ms, histogram: histogram(r.t) });
     }, ms));
+  }
+
+  /** Min / average / max reports per second over the last few complete seconds. */
+  rates(seconds = 5) {
+    const w = this.window(seconds * 1000);
+    return secondRates(w.t, { seconds, now: w.t.length ? w.t[w.t.length - 1] : 0 });
   }
 
   recentIntervals(n = 400) {

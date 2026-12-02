@@ -61,6 +61,7 @@ export function createMockHID() {
       return new DataView(Uint8Array.from(reports[id]).buffer);
     },
     async sendFeatureReport(sel, payload) {
+      if (sel === 0x63) throw new DOMException('Failed to write the feature report.', 'NotAllowedError');
       const slot = SLOTS.find(s => s.selector === sel);
       if (!slot || payload.length !== 63) throw new DOMException('Failed to write the feature report.', 'NotAllowedError');
       const full = [sel, ...payload];

@@ -105,10 +105,15 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
     await answer('confirm');
     check('discarding loads the other slot', S.selector === 0x63 && S.work.label === '<i>FPS</i>', S.work.label);
 
-    // Empty slot
+    // Empty slot can be created on the controller, without PlayStation Accessories.
     set('#slot', 0x61, ['change']);
     await wait(100);
-    check('empty slots cannot be written', $('#writeEdge').disabled && /empty/i.test($('#slotNote').textContent));
+    check('empty slot can be created', !$('#writeEdge').disabled && /empty/i.test($('#slotNote').textContent), $('#slotNote').textContent);
+    set('#pname', 'Created');
+    $('#writeEdge').click();
+    await answer('confirm');
+    await until(() => /verified|failed/i.test($('#edgeMsg').textContent), 8000);
+    check('writing an empty slot creates the profile', /verified/i.test($('#edgeMsg').textContent) && slotData(0x76).label === 'Created', $('#edgeMsg').textContent + ' / ' + slotData(0x76).label);
 
     // Corrupted data is flagged and needs explicit confirmation
     mock.corruptCrc(0x70);
@@ -185,12 +190,20 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
     mock.setRate(1000);
     await until(() => !$('#speedBadge').hidden, 8000);
     check('shows the full-speed badge at 1000 Hz', /Full speed: 1000 Hz/.test($('#sbTitle').textContent) && /4× faster/.test($('#sbText').textContent) && /every 1 ms/.test($('#sbText').textContent), `${$('#sbTitle').textContent} | ${$('#sbText').textContent}`);
+    showView('test');
+    await until(() => /USB/.test($('#testConn').textContent) && Number($('#testHz').textContent) > 900, 5000);
+    check('test screen shows USB and the live rate', /USB/.test($('#testConn').textContent) && /USB-C/.test($('#testConn').textContent) && Number($('#testHz').textContent) > 900, `${$('#testConn').textContent} ${$('#testHz').textContent}`);
+    await until(() => Number($('#testMin').textContent) > 0 && Number($('#testMax').textContent) > 0, 6000);
+    check('test screen shows min, average and max', Number($('#testMin').textContent) > 0 && Number($('#testAvg').textContent) > 0 && Number($('#testMax').textContent) > 0, [$('#testMin').textContent, $('#testAvg').textContent, $('#testMax').textContent].join('/'));
+    check('test screen lists the HID reports that were sent', /feature/.test($('#testTrace').textContent), $('#testTrace').textContent.slice(0, 180));
+    await shot('test');
     check('shows the measured rate in the header', /1000 Hz/.test($('#status').textContent), $('#status').textContent);
     document.querySelector('#view-overclock .page').scrollTop = 0;
     await shot('full-speed');
+    showView('overclock');
     set('#target', 4000, ['change']);
     await wait(700);
-    check('explains that 4000 Hz needs a driver and may not be possible', /can't raise the rate by itself/.test($('#verdict').textContent) && /1000 Hz/.test($('#verdict').textContent), $('#verdict').textContent);
+    check('explains that 4000 Hz is above the full-speed limit', /will not apply it/.test($('#verdict').textContent) && /1000 Hz/.test($('#verdict').textContent), $('#verdict').textContent);
     set('#target', 1000, ['change']);
     mock.setRate(250);
     await until(() => $('#speedBadge').hidden, 8000);

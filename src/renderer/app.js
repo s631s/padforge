@@ -8,6 +8,7 @@ import { History } from './history.js';
 import { KEYS, WIRE, formatHex32, formatUpdateVersion } from '../shared/dualsense.mjs';
 import * as Edge from '../shared/edge.mjs';
 import { diagnose } from '../shared/pnp.mjs';
+import { SAFE_HZ, intervalForHz } from '../shared/overclock.mjs';
 import { createMockHID } from './mock.js';
 import { runSelfTest } from './selftest.js';
 
@@ -27,12 +28,14 @@ const store = {
 };
 
 const ctl = new Controller(mock ? mock.hid : navigator.hid, log);
+ctl.onTrace = e => { S.trace.unshift(e); if (S.trace.length > 12) S.trace.length = 12; if (S.view === 'test') renderTest(); };
+ctl.onReject = id => { try { api.rejectHid(id); } catch { /* older host */ } };
 const meter = new PollMeter();
 const history = new History();
 const S = {
   work: Edge.defaultProfile(), baseline: null, slots: null, selector: null, presets: [],
   busy: false, busyLabel: null, view: 'customize', lastDirty: null,
-  bench: null, benchBase: null, benchRunning: false,
+  bench: null, benchBase: null, benchRunning: false, trace: [], settings: { closeToTray: true, openAtLogin: false },
 };
 
 const snap = () => JSON.stringify(S.work);
@@ -121,7 +124,7 @@ function openPicker(k) {
   const cur = KEYS[S.work.map[WIRE[k]]];
   const paddle = k === 'PADL' || k === 'PADR';
   const body = document.createElement('div');
-  body.innerHTML = `${paddle ? `<div class="note warn">${icon('alert', 15)}<span>Back-button remapping is experimental. If the button does nothing after you write, assign it once in PlayStation Accessories, then edit it here.</span></div>` : ''}
+  body.innerHTML = `${paddle ? `<div class="note warn">${icon('alert', 15)}<span>Back paddles are saved in the same profile as the other buttons. After you write it, press Fn and this slot's face button. The Test tab shows the HID report that was sent.</span></div>` : ''}
     <div class="opts">${TARGETS.map(t => `<button class="opt${cur === t ? ' sel' : ''}" data-t="${t}">${glyphIcon(t, 24)}<span>${esc(SHORT[t])}</span></button>`).join('')}</div>`;
   const m = openModal({
     title: `${NAME[k]} acts as…`, body, className: 'picker', initialFocus: '.opt.sel, .opt',
@@ -149,7 +152,7 @@ function renderSlots() {
     sel.innerHTML = S.slots.map(s => `<option value="${s.selector}">${esc(s.name)}  ·  ${s.assigned ? esc(s.label || 'Untitled') : 'Empty'}</option>`).join('');
     sel.value = String(S.selector);
     const s = curSlot();
-    if (!s.assigned) setNote('info', 'This slot is empty. Create a profile in it once with PlayStation Accessories, then click Reload.');
+    if (!s.assigned) setNote('info', 'This slot is empty. Name the profile and click Create on controller. PlayStation Accessories is not required.');
     else if (s.crcOk) setNote('ok', 'Profile data verified. Safe to edit.');
     else setNote('warn', 'This profile failed PadForge’s checksum check, so its format may differ from what PadForge expects. Writing it isn’t recommended.');
   }
@@ -160,8 +163,9 @@ function renderSlots() {
 function renderActions() {
   const s = curSlot(), dirty = isDirty();
   const w = $('#writeEdge');
-  w.disabled = S.busy || !canOnboard() || !s?.assigned;
-  w.innerHTML = S.busy && S.busyLabel ? `<span class="spin"></span><span>${esc(S.busyLabel)}</span>` : `${icon('upload', 17)}<span>Write to controller</span><kbd>Ctrl+S</kbd>`;
+  w.disabled = S.busy || !canOnboard() || !s || s.readOnly;
+  const writeLabel = s?.assigned ? 'Write to controller' : 'Create on controller';
+  w.innerHTML = S.busy && S.busyLabel ? `<span class="spin"></span><span>${esc(S.busyLabel)}</span>` : `${icon('upload', 17)}<span>${writeLabel}</span><kbd>Ctrl+S</kbd>`;
   $('#readEdge').disabled = S.busy || !canOnboard();
   $('#restoreEdge').disabled = S.busy || !canOnboard();
   $('#slot').disabled = S.busy || !S.slots;
@@ -218,7 +222,7 @@ $('#slot').addEventListener('change', async e => {
 
 async function writeToController() {
   const s = curSlot();
-  if (!s?.assigned || !canOnboard() || S.busy) return;
+  if (!s || s.readOnly || !canOnboard() || S.busy) return;
   let profile;
   try {
     profile = Edge.validateProfile(S.work);
@@ -231,7 +235,9 @@ async function writeToController() {
   }))) return;
   if (!(await confirmDialog({
     title: `Write to ${s.name}?`, confirmText: 'Write profile',
-    message: `"${profile.label}" will replace the profile stored in this slot.`,
+    message: s.assigned
+      ? `"${profile.label}" will replace the profile stored in this slot.`
+      : `"${profile.label}" will be created in this empty slot.`,
     detail: 'A backup of all four slots is saved first, so you can put the old profile back with Restore backup.',
   }))) return;
   setBusy(true, 'Writing…');
@@ -242,7 +248,8 @@ async function writeToController() {
     log('info', `Wrote "${profile.label}" to ${s.name}`);
     S.busy = false;
     await readEdge({ silent: true });
-    msg(`Written and verified. Press Fn + ${NAME[s.key]} on the controller to use it.`, 'good');
+    const active = s.selector === 0x63 ? ' This is the default profile, so it is already the one in use.' : ` Press Fn + ${NAME[s.key]} on the controller to switch to it.`;
+    msg(`Written and verified.${active}`, 'good');
     toast('Profile written to the controller', 'success');
   } catch (e) {
     msg(`Write failed: ${e.message}. Restore backup can put the previous profile back. If it keeps happening, export a problem report from the Device tab and send it in.`, 'bad');
@@ -518,6 +525,7 @@ function renderSpeed() {
   $('#sbTitle').textContent = `Full speed: ${r} Hz`;
   $('#sbText').textContent = `${Number.isInteger(times) ? times : times.toFixed(1)}× faster than a standard DualSense (250 Hz). Your controller sends fresh input every ${ms >= 1 ? ms.toFixed(0) : String(Number(ms.toFixed(2)))} ms.`;
 }
+setInterval(() => { if (S.view === 'test') renderTest(); }, 500);
 setInterval(() => {
   const st = ctl.connected ? meter.stats(2000) : null;
   const fresh = st && (st.ctrlHz ?? st.hz);
@@ -530,7 +538,7 @@ setInterval(() => {
 // another app (Steam, DS4Windows…) lets go of a controller, so retry quietly every few seconds.
 let retryNoted = false;
 setInterval(() => {
-  if (ctl.connected || ctl.connecting) return;
+  if (ctl.connected || ctl.connecting || ctl.hold) return;
   ctl.connect(false).catch(e => { if (!retryNoted) { retryNoted = true; log('warn', `Background connect failed: ${e.message}`); } });
 }, 2500);
 
@@ -569,12 +577,13 @@ setInterval(() => {
   drawIntervals($('#chart'), meter.recentIntervals(400), 1000 / target);
   const now = nominalRate(st.hz), driverOn = S.ocDriver === 'running';
   let v;
-  if (ctl.transport === 'bt') v = 'Over Bluetooth the controller sets its own rate. Overclocking only applies over USB.';
-  else if (st.hz >= target * 0.9) v = `✓ Running at your ${target} Hz target.`;
-  else if (!driverOn && st.hz >= 900) v = `Your controller is at ${now} Hz, its normal top speed over USB. PadForge can't raise the rate by itself: ${target} Hz needs the hidusbf driver (steps below), and most controllers, the DualSense Edge included, don't produce new data faster than 1000 Hz.`;
-  else if (!driverOn) v = `Stock rate (${now} Hz). PadForge can't raise the rate by itself. Reaching ${target} Hz needs the hidusbf driver: follow the steps below.`;
-  else if (st.hz >= 900) v = `The overclock driver is running, but the controller still reports ${now} Hz. Check that hidusbf is set to ${target} Hz for it, then replug. If it stays at ${now} Hz, that's the controller's limit: many controllers, the DualSense Edge included, can't go above 1000 Hz.`;
-  else v = `The overclock driver is running, but the rate is only ${now} Hz. Check that hidusbf is set to ${target} Hz for your controller, then replug it.`;
+  if (ctl.transport === 'bt') v = 'Over Bluetooth the controller sets its own rate. Overclocking only applies over USB. Plug in a USB-C cable, then apply a rate.';
+  else if (st.hz >= target * 0.9) v = `Running at your ${target} Hz target. The Test tab shows the minimum, average and maximum.`;
+  else if (target > 1000) v = `Your controller is at ${now} Hz. ${target} Hz is above the 1000 Hz full-speed USB limit, so PadForge will not apply it. Most DualSense Edge controllers cannot produce new data faster than 1000 Hz.`;
+  else if (!driverOn && st.hz >= 900) v = `Your controller is at ${now} Hz, its normal top speed over USB. Apply ${target} Hz below if you want to try to raise it, then confirm it on the Test tab.`;
+  else if (!driverOn) v = `Stock rate (about ${now} Hz). Apply ${target} Hz below. PadForge asks for administrator approval and changes only this controller.`;
+  else if (st.hz >= 900) v = `The overclock driver is running, but the controller still reports about ${now} Hz. Unplug the USB-C cable and plug it back in. If it stays here, that is the controller's limit.`;
+  else v = `The overclock driver is running, but the rate is only about ${now} Hz. Unplug the USB-C cable and plug it back in so the new interval is used.`;
   if (st.ctrlHz && st.hz > 320 && st.ctrlHz < st.hz * 0.8) v += ` Only about ${Math.round(st.ctrlHz)} reports a second carry new data.`;
   set('#verdict', v);
 }, 250);
@@ -642,6 +651,124 @@ async function refreshOc() {
   const el = $('#ocState');
   el.className = 'pill ' + (s === 'running' ? 'ok' : s === 'installed' ? 'warn' : '');
   el.innerHTML = s === 'running' ? `${icon('check', 13)}<span>Driver running</span>` : s === 'installed' ? 'Driver installed, not running' : 'Driver not installed';
+}
+
+function renderTest() {
+  const el = $('#testConn');
+  if (!el) return;
+  let kind = '', title = 'No controller', detail = 'Plug the DualSense Edge into a USB-C port with a data cable.';
+  if (ctl.connected && ctl.transport === 'usb') {
+    kind = 'usb'; title = 'USB';
+    detail = 'Connected through the controller’s USB-C port. Overclocking applies to this connection.';
+  } else if (ctl.connected && ctl.transport === 'bt') {
+    kind = 'bt'; title = 'Bluetooth';
+    detail = 'Overclocking does not apply over Bluetooth. Plug in a USB-C cable to change the polling rate or edit profiles.';
+  } else if (ctl.connected) {
+    title = 'Detecting…';
+    detail = 'Waiting for the first input report, which tells USB from Bluetooth.';
+  }
+  el.className = 'conn ' + kind;
+  el.innerHTML = `<div><b>${esc(title)}</b><span>${esc(detail)}</span></div>`;
+  $('#testModel').textContent = ctl.connected ? ctl.model : 'No controller';
+  const st = ctl.connected ? meter.stats(2000) : null;
+  const rates = ctl.connected ? meter.rates(5) : null;
+  $('#testHz').textContent = st ? String(Math.round(st.hz)) : '—';
+  $('#testFresh').textContent = st?.ctrlHz ? String(Math.round(st.ctrlHz)) : '—';
+  $('#testMin').textContent = rates ? String(rates.min) : '—';
+  $('#testAvg').textContent = rates ? String(Math.round(rates.avg)) : '—';
+  $('#testMax').textContent = rates ? String(rates.max) : '—';
+  $('#testGaps').textContent = st
+    ? `Gap between reports over the last 2 seconds: min ${st.min.toFixed(2)} ms, average ${st.mean.toFixed(2)} ms, max ${st.max.toFixed(2)} ms.`
+    : 'Gap between reports: —';
+  let verdict = 'Connect a controller. Move a stick if the numbers stay blank.';
+  if (ctl.connected && !st) verdict = 'Waiting for input reports…';
+  else if (ctl.transport === 'bt') verdict = 'These numbers are the Bluetooth rate. They will not change when you apply a USB overclock.';
+  else if (st && !rates) verdict = 'Collecting a few seconds of input for the minimum, average and maximum.';
+  else if (ctl.transport === 'usb' && st) verdict = `USB is delivering about ${Math.round(st.hz)} reports a second.`;
+  $('#testVerdict').textContent = verdict;
+  const link = ctl.link;
+  const rows = ctl.connected ? [
+    ['Model', esc(ctl.model)],
+    ['Connection', ctl.transport === 'usb' ? 'USB (USB-C)' : ctl.transport === 'bt' ? 'Bluetooth' : 'Detecting…'],
+    ['Product id', ctl.dev?.productId != null ? `0x${ctl.dev.productId.toString(16).padStart(4, '0')}` : '—'],
+    ['Profile reports', link ? (link.profileInterface ? 'Report 0x73 answered on this interface' : 'Report 0x73 did not answer on this interface') : '—'],
+    ['HID interfaces', link?.split ? 'Input and profiles are on different interfaces' : 'One interface'],
+    ['Feature report ids', link?.featureReports?.length ? link.featureReports.map(n => '0x' + n.toString(16)).join(' ') : 'Not listed by Windows'],
+  ] : [['Controller', 'Not connected']];
+  $('#testInfo').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+  $('#testRaw').textContent = ctl.lastRaw ? `report 0x${ctl.lastRaw.id.toString(16)}  ${ctl.lastRaw.hex}` : '—';
+  $('#testTrace').innerHTML = S.trace.length
+    ? S.trace.map(t => `<li>${esc(new Date(t.at).toLocaleTimeString())}  ${esc(t.dir)} ${esc(t.kind)} 0x${t.id.toString(16)}  ${t.bytes} bytes${t.error ? `  FAILED ${esc(t.error)}` : ''}</li>`).join('')
+    : '<li>None yet. A profile read or write will show up here.</li>';
+  const tray = $('#setTray'), login = $('#setLogin');
+  if (tray && document.activeElement !== tray) tray.checked = !!S.settings.closeToTray;
+  if (login && document.activeElement !== login) login.checked = !!S.settings.openAtLogin;
+}
+
+async function applyRate() {
+  if (ctl.transport !== 'usb') {
+    await alertDialog({
+      title: 'Use the USB-C cable',
+      message: 'Overclocking only changes the USB connection. Plug the controller in with a USB-C data cable. Bluetooth keeps its own rate.',
+    });
+    return;
+  }
+  const hz = Number($('#target').value);
+  if (!SAFE_HZ.includes(hz)) {
+    await alertDialog({
+      title: 'PadForge will not set that rate',
+      message: `${hz} Hz is above 1000 Hz. A DualSense on USB is a full-speed device, and 1000 reports a second is the top PadForge will request.`,
+      detail: 'Going faster needs hidusbf’s patching driver, which changes Windows USB drivers in memory and usually requires Memory Integrity to be off. The Edge rarely produces new data faster than 1000 Hz. Use Setup.exe yourself if you accept that. Check the Test tab either way.',
+    });
+    return;
+  }
+  let ms;
+  try { ms = intervalForHz(hz); } catch (e) { await alertDialog({ title: 'Cannot apply that rate', message: e.message }); return; }
+  if (!(await confirmDialog({
+    title: `Set the USB rate to ${hz} Hz?`,
+    confirmText: 'Ask for administrator approval',
+    message: `PadForge will ask Windows for administrator permission, then set this controller's USB polling interval to ${ms} ms (${hz} reports a second on full-speed USB).`,
+    detail: 'If hidusbf is not installed yet, PadForge installs the NoPatch build from the folder you chose. That build does not patch Windows USB drivers and does not change controller firmware. Only your DualSense is attached to the filter. Revert to default puts the interval back. Unplug and replug the USB-C cable, then read the Test tab.',
+  }))) return;
+  const pid = ctl.dev?.productId ?? 0x0df2;
+  ctl.hold = true;
+  let result;
+  try {
+    if (ctl.connected) { try { await ctl.release(); } catch (e) { log('warn', `Release before overclock failed: ${e.message}`); } }
+    result = await api.applyRate({ hz, pid, driverExe: toolPath || '' });
+  } finally { ctl.hold = false; }
+  log(result.ok ? 'info' : 'warn', `Apply ${hz} Hz: ${result.message}`);
+  if (result.ok) toast('Rate requested. Replug the USB-C cable, then check the Test tab.', 'success', 6000);
+  else toast(result.message, 'error', 7000);
+  await alertDialog({ title: result.ok ? 'Polling rate requested' : 'Polling rate was not changed', message: result.message });
+  setTimeout(() => ctl.connect(false).catch(() => {}), 1200);
+}
+
+async function revertRate() {
+  if (ctl.transport !== 'usb') {
+    await alertDialog({
+      title: 'Use the USB-C cable',
+      message: 'Plug the controller in with a USB-C data cable so PadForge can remove the filter from that USB device.',
+    });
+    return;
+  }
+  if (!(await confirmDialog({
+    title: 'Revert to the controller’s own rate?',
+    confirmText: 'Ask for administrator approval',
+    message: 'PadForge will remove the hidusbf filter from your DualSense USB device and delete the polling interval it set.',
+    detail: 'The driver service stays installed, in case another device uses it. Controller firmware is not changed. Unplug and replug the USB-C cable, then check the Test tab. To uninstall the driver completely, use How to remove under Fresh start.',
+  }))) return;
+  const pid = ctl.dev?.productId ?? 0x0df2;
+  ctl.hold = true;
+  let result;
+  try {
+    if (ctl.connected) { try { await ctl.release(); } catch (e) { log('warn', `Release before revert failed: ${e.message}`); } }
+    result = await api.revertRate({ pid });
+  } finally { ctl.hold = false; }
+  log(result.ok ? 'info' : 'warn', `Revert rate: ${result.message}`);
+  toast(result.ok ? 'Reverted. Replug the USB-C cable.' : result.message, result.ok ? 'success' : 'error', 6000);
+  await alertDialog({ title: result.ok ? 'Controller set back to its own rate' : 'Nothing was reverted', message: result.message });
+  setTimeout(() => ctl.connect(false).catch(() => {}), 1200);
 }
 
 /* ======================= fresh start ======================= */
@@ -724,6 +851,8 @@ async function doReset({ settings, presets, profiles }) {
     $('#target').value = '1000';
     meter.reset();
     renderBench(); renderTool();
+    S.settings = await api.updateSettings({ closeToTray: true, openAtLogin: false, toldTray: false });
+    renderTest();
     done.push('PadForge settings');
   }
   if (presets) {
@@ -797,6 +926,7 @@ function showView(v) {
   $$('.view').forEach(el => el.classList.toggle('active', el.id === `view-${v}`));
   if (v === 'overclock') { refreshOc(); scanConflicts(); }
   if (v === 'device') renderDevice();
+  if (v === 'test') renderTest();
 }
 
 document.addEventListener('keydown', e => {
@@ -812,7 +942,7 @@ document.addEventListener('keydown', e => {
   if (k === 'z' && !e.shiftKey && !typing) { e.preventDefault(); undo(); }
   else if ((k === 'y' || (k === 'z' && e.shiftKey)) && !typing) { e.preventDefault(); redo(); }
   else if (k === 's') { e.preventDefault(); if (!$('#writeEdge').disabled) writeToController(); }
-  else if (k === '1' || k === '2' || k === '3') { e.preventDefault(); showView(['customize', 'overclock', 'device'][Number(k) - 1]); }
+  else if (k === '1' || k === '2' || k === '3' || k === '4') { e.preventDefault(); showView(['customize', 'overclock', 'test', 'device'][Number(k) - 1]); }
 });
 
 /* ======================= wiring ======================= */
@@ -856,6 +986,8 @@ $('#getTool').onclick = () => api.openLink('hidusbf');
 $('#pickTool').onclick = async () => { const p = await api.pickOcTool(); if (p) { toolPath = p; store.set('ocTool', p); renderTool(); } };
 $('#launchTool').onclick = async () => { const r = await api.launchOcTool(toolPath); if (r) toast(r, 'error'); };
 $('#target').onchange = e => { store.set('target', Number(e.target.value)); S.ocAtTarget = null; renderOcGuide(); };
+$('#ocApply').onclick = () => applyRate();
+$('#ocRevert').onclick = () => revertRate();
 $('#ocShowSteps').onclick = () => { S.ocShowSteps = !S.ocShowSteps; renderOcGuide(); };
 
 $('#pname').addEventListener('input', e => {
@@ -891,6 +1023,11 @@ $('#pname').addEventListener('change', () => { S.work.label = Edge.sanitizeLabel
 /* ======================= start ======================= */
 (async function init() {
   $('#ver').textContent = `v${api.version}`;
+  try { S.settings = await api.settings(); } catch { /* settings are optional until the host is ready */ }
+  renderTest();
+  api.onNav?.(v => showView(v));
+  $('#setTray').onchange = async e => { S.settings = await api.updateSettings({ closeToTray: e.target.checked }); };
+  $('#setLogin').onchange = async e => { S.settings = await api.updateSettings({ openAtLogin: e.target.checked }); };
   buildTester();
   S.bench = store.get('bench', null);
   S.benchBase = store.get('benchBase', null);

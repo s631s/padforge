@@ -4,8 +4,10 @@
 export const SONY_VID = 0x054c;
 export const PID = Object.freeze({ DUALSENSE: 0x0ce6, DUALSENSE_EDGE: 0x0df2 });
 
-// Button IDs used by Edge onboard profiles. The array index is the wire ID.
-export const KEYS = Object.freeze(['UP', 'LEFT', 'DOWN', 'RIGHT', 'CIRCLE', 'CROSS', 'SQUARE', 'TRIANGLE',
+// Button IDs used by Edge onboard profiles. The array index is the wire ID in the
+// 16-byte map: up, right, down, left, circle, cross, square, triangle, then shoulders,
+// stick clicks and the back paddles. Options (0x10) and touch (0x11) are outputs only.
+export const KEYS = Object.freeze(['UP', 'RIGHT', 'DOWN', 'LEFT', 'CIRCLE', 'CROSS', 'SQUARE', 'TRIANGLE',
   'R1', 'R2', 'R3', 'L1', 'L2', 'L3', 'PADL', 'PADR', 'OPTIONS', 'TOUCH']);
 export const WIRE = Object.freeze(Object.fromEntries(KEYS.map((k, i) => [k, i])));
 

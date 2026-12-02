@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import * as DS from '../src/shared/dualsense.mjs';
 import * as Edge from '../src/shared/edge.mjs';
 import { describePnp, summarizePnp, diagnose } from '../src/shared/pnp.mjs';
+import { intervalForHz, planApply, planRevert, targetInstances } from '../src/shared/overclock.mjs';
+import { secondRates } from '../src/shared/rate.mjs';
 
 test('describePnp reads USB and Bluetooth instance IDs and drops serial numbers', () => {
   const usb = describePnp({ InstanceId: 'HID\\VID_054C&PID_0DF2&MI_03\\7&1A2B3C4D&0&0000', Status: 'OK' });
@@ -43,6 +45,9 @@ test('crc32 matches the standard check value', () => {
 
 test('wire IDs match the onboard profile format', () => {
   assert.equal(DS.WIRE.UP, 0x00);
+  assert.equal(DS.WIRE.RIGHT, 0x01);
+  assert.equal(DS.WIRE.DOWN, 0x02);
+  assert.equal(DS.WIRE.LEFT, 0x03);
   assert.equal(DS.WIRE.TRIANGLE, 0x07);
   assert.equal(DS.WIRE.L3, 0x0d);
   assert.equal(DS.WIRE.PADR, 0x0f);
@@ -86,13 +91,28 @@ test('per-chunk CRC is crc32(0xA3 + chunk with the CRC bytes zeroed)', () => {
   }
 });
 
-test('read-modify-write keeps unknown bytes', () => {
+test('read-modify-write keeps unknown bytes and stamps the save time', () => {
   const chunks = blankChunks(SLOT.readId);
-  chunks[2][28] = 0xc0; chunks[2][34] = 0x1c; chunks[0][3] = 0x42;
-  const bufs = Edge.buildWrite({ ...SLOT, chunks }, sample());
+  chunks[2][28] = 0xc0; chunks[2][40] = 0x1c; chunks[0][3] = 0x42;
+  const savedAt = 0x010203040506;
+  const bufs = Edge.buildWrite({ ...SLOT, chunks }, sample(), { savedAt });
   assert.equal(bufs[2][28], 0xc0);
-  assert.equal(bufs[2][34], 0x1c);
+  assert.equal(bufs[2][40], 0x1c);
   assert.equal(bufs[0][3], 0x42);
+  assert.deepEqual(Array.from(bufs[2].slice(34, 40)), [0x06, 0x05, 0x04, 0x03, 0x02, 0x01]);
+  assert.equal(Edge.decode(asRead(SLOT, bufs)).crcOk, true);
+});
+
+test('an empty slot can be turned into a profile', () => {
+  const chunks = blankChunks(SLOT.readId);
+  chunks[0][1] = 16;
+  const bufs = Edge.buildWrite({ ...SLOT, chunks }, sample(), { savedAt: 1000 });
+  assert.equal(bufs[0][1], 0);
+  assert.ok(bufs[1].slice(28, 44).some(b => b !== 0));
+  const d = Edge.decode(asRead(SLOT, bufs));
+  assert.equal(d.crcOk, true);
+  assert.equal(d.label, 'Ranked FPS');
+  assert.equal(d.map[DS.WIRE.LEFT], DS.WIRE.LEFT);
 });
 
 test('names are UTF-16LE, up to 40 units, across two chunks', () => {
@@ -202,4 +222,49 @@ test('parseFirmwareInfo reads versions and build date', () => {
   assert.equal(f.buildDate, 'Jun 15 2024');
   assert.equal(DS.formatHex32(f.firmware), '0x0110002A');
   assert.equal(DS.formatUpdateVersion(f.updateVersion), '2.25');
+});
+
+test('safe polling intervals are full-speed milliseconds, and 1000 Hz is the ceiling', () => {
+  assert.equal(intervalForHz(1000), 1);
+  assert.equal(intervalForHz(500), 2);
+  assert.equal(intervalForHz(250), 4);
+  assert.equal(intervalForHz(125), 8);
+  assert.throws(() => intervalForHz(2000), /1000/);
+  assert.throws(() => intervalForHz(8000), /1000/);
+});
+
+test('overclock plans only touch a DualSense USB device', () => {
+  const edge = 'USB\\VID_054C&PID_0DF2\\5&abc&0&1';
+  const iface = 'USB\\VID_054C&PID_0DF2&MI_03\\6&abc&0&0000';
+  const mouse = 'USB\\VID_046D&PID_C52B\\1&x&0';
+  const hid = 'HID\\VID_054C&PID_0DF2&MI_03\\7&x&0&0000';
+  assert.deepEqual(targetInstances([iface, edge, mouse, hid], 0x0df2), [edge]);
+  assert.deepEqual(targetInstances([iface, mouse], 0x0df2), [iface]);
+  assert.deepEqual(targetInstances([edge], 0x0ce6), []);
+  const plan = planApply([edge], 1000);
+  assert.equal(plan.bInterval, 1);
+  assert.deepEqual(plan.instances, [edge]);
+  assert.equal(planRevert([edge]).action, 'revert');
+  assert.throws(() => planApply([mouse], 1000), /Refusing/);
+  assert.throws(() => planApply([hid], 1000), /Refusing/);
+  assert.throws(() => planRevert([mouse]), /Refusing/);
+});
+
+test('polling min/avg/max uses complete seconds and ignores the second still filling', () => {
+  const times = [];
+  const perSecond = [100, 0, 200, 50];
+  perSecond.forEach((n, s) => { for (let i = 0; i < n; i++) times.push(s * 1000 + 10); });
+  for (let i = 0; i < 7; i++) times.push(4300);
+  const r = secondRates(times, { seconds: 5, now: 4500 });
+  assert.deepEqual(r.buckets, [100, 0, 200, 50]);
+  assert.equal(r.min, 0);
+  assert.equal(r.max, 200);
+  assert.equal(r.avg, (100 + 0 + 200 + 50) / 4);
+  const early = [];
+  for (let i = 0; i < 80; i++) early.push(2500);
+  const warm = secondRates(early, { seconds: 5, now: 4000 });
+  assert.deepEqual(warm.buckets, [80]);
+  assert.equal(warm.min, 80);
+  assert.equal(warm.max, 80);
+  assert.equal(secondRates([], { seconds: 5, now: 1000 }), null);
 });

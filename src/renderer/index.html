@@ -12,7 +12,8 @@
   <nav class="tabs" role="tablist" aria-label="Sections">
     <button role="tab" data-view="customize" class="active" aria-selected="true" title="Customize (Ctrl+1)">Customize</button>
     <button role="tab" data-view="overclock" aria-selected="false" tabindex="-1" title="Overclock (Ctrl+2)">Overclock</button>
-    <button role="tab" data-view="device" aria-selected="false" tabindex="-1" title="Device (Ctrl+3)">Device</button>
+    <button role="tab" data-view="test" aria-selected="false" tabindex="-1" title="Test (Ctrl+3)">Test</button>
+    <button role="tab" data-view="device" aria-selected="false" tabindex="-1" title="Device (Ctrl+4)">Device</button>
   </nav>
   <div class="status" id="status" aria-live="polite"></div>
   <button class="btn" id="connect">Connect</button>
@@ -160,14 +161,18 @@
           <button class="btn sm ghost" id="ocShowSteps">Show steps anyway</button>
         </div>
         <div id="ocSteps">
-        <p class="muted">A stock DualSense reports about 250 times a second over USB. Raising that takes a USB filter driver. PadForge works with <b>hidusbf</b>, the driver controller-overclock guides use. You download and install it yourself; PadForge never installs drivers.</p>
+        <p class="muted">A stock DualSense reports about 250 times a second over USB. The Edge is often already near 1000. Raising the rate uses <b>hidusbf</b> by SweetLow, the same USB filter driver controller guides use (recent builds are signed with help from Battle Beaver Customs). It is not controller firmware. PadForge can apply 125–1000 Hz itself after you approve an administrator prompt, and only on your DualSense.</p>
         <div class="target-row"><span>Target rate</span>
-          <select id="target"><option value="500">500 Hz</option><option value="1000">1000 Hz</option><option value="2000">2000 Hz</option><option value="4000">4000 Hz</option><option value="8000">8000 Hz</option></select></div>
-        <p class="hint">Above 1000 Hz only works if your controller connects at USB high speed and can produce new data that fast. After overclocking, compare the two numbers at the top. If <b>Fresh data from the controller</b> stays lower than <b>Reports received</b>, the extra reports only repeat old data.</p>
+          <select id="target"><option value="125">125 Hz</option><option value="250">250 Hz</option><option value="500">500 Hz</option><option value="1000" selected>1000 Hz</option><option value="2000">2000 Hz</option><option value="4000">4000 Hz</option><option value="8000">8000 Hz</option></select></div>
+        <div class="btn-row">
+          <button class="btn primary sm" id="ocApply" data-icon="bolt">Apply this rate</button>
+          <button class="btn sm" id="ocRevert" data-icon="reset">Revert to default</button>
+        </div>
+        <p class="hint">Apply and Revert ask Windows for administrator approval. PadForge installs hidusbf's <b>NoPatch</b> driver only if it is not already installed, then sets the polling interval on your DualSense USB device and restarts that device. Other USB devices are left alone. Rates above 1000 Hz need a different driver that patches Windows, and the Edge usually cannot produce new data that fast, so PadForge will not apply them. Confirm the result on the <b>Test</b> tab after you replug the USB-C cable.</p>
         <ol class="steps">
           <li><div><b>Download hidusbf</b> and unzip it to a permanent folder.</div><button class="btn sm" id="getTool" data-icon="external">Open download page</button></li>
           <li><div><b>Point PadForge at Setup.exe</b> from that folder. <span class="muted path" id="toolPath"></span></div><button class="btn sm" id="pickTool" data-icon="folder">Locate Setup.exe</button></li>
-          <li><div><b>Run the tool</b> and approve the admin prompt. Tick <i>Show all devices</i>, select your DualSense (VID <code>054C</code>), tick <i>Filter on device</i>, choose your target rate, then click <i>Install service</i> and <i>Restart</i>.</div><button class="btn sm primary" id="launchTool" data-icon="play" disabled>Open overclock tool</button></li>
+          <li><div><b>Or do it by hand</b> in Setup.exe. Approve the admin prompt, tick <i>Show all devices</i>, select your DualSense (VID <code>054C</code>), tick <i>Filter on device</i>, choose the rate, then click <i>Install service</i> and <i>Restart</i>.</div><button class="btn sm" id="launchTool" data-icon="play" disabled>Open overclock tool</button></li>
           <li><div><b>Replug the controller</b>, then run the benchmark above to confirm the new rate.</div></li>
         </ol>
         <p class="hint">Windows Memory Integrity can block unsigned drivers; hidusbf's readme explains the options. Overclocking only affects USB, and you can undo it from the same tool.</p>
@@ -179,6 +184,49 @@
           <div class="btn-row" style="margin:0"><button class="btn sm" id="scanConflicts" data-icon="refresh">Check again</button><button class="btn sm danger" id="resetAllData" data-icon="reset">Reset everything…</button></div></div>
         <p class="help">Other overclocking or controller apps can leave an old overclock behind, or grab the controller so PadForge can't use it. This checks your PC for them. <b>Reset everything</b> wipes PadForge's saved settings and can put your controller's profiles back to default, so you start clean.</p>
         <ul class="checks" id="conflictList"><li class="muted">Checking…</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Test ============ -->
+  <section class="view" id="view-test" role="tabpanel">
+    <div class="page">
+      <div class="card">
+        <div class="card-head"><h2>Connection</h2><span class="muted" id="testModel">No controller</span></div>
+        <div class="conn" id="testConn"><div><b>No controller</b><span>Plug the DualSense Edge into a USB-C port with a data cable.</span></div></div>
+        <p class="help">Overclocking changes how often the controller talks to Windows over <b>USB</b>. A Bluetooth connection keeps its own rate. Profiles saved on the controller work on either connection.</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Polling rate</h2><span class="muted">Live</span></div>
+        <p class="help">Reports per second, measured from the packets your PC actually receives. Minimum, average and maximum use the last four complete seconds, so one late packet does not hide the rate you are holding.</p>
+        <div class="hz-row">
+          <div class="hz"><div><span id="testHz">—</span><small>Hz</small></div><p>Right now</p></div>
+          <div class="hz alt"><div><span id="testFresh">—</span><small>Hz</small></div><p>Fresh data from the controller</p></div>
+        </div>
+        <div class="rate-trio" id="testTrio">
+          <div><small>Minimum</small><span id="testMin">—</span><small>reports / second</small></div>
+          <div><small>Average</small><span id="testAvg">—</span><small>reports / second</small></div>
+          <div><small>Maximum</small><span id="testMax">—</span><small>reports / second</small></div>
+        </div>
+        <p class="hint" id="testGaps">Gap between reports: —</p>
+        <p class="verdict" id="testVerdict">Connect a controller. Move a stick if the numbers stay blank.</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>What PadForge sees</h2></div>
+        <p class="help">Use this after a write or an overclock. It shows the controller Windows opened, the last input bytes, and the HID reports PadForge sent or read.</p>
+        <dl class="kv" id="testInfo"></dl>
+        <p class="test-label">Last input bytes</p>
+        <p class="mono" id="testRaw">—</p>
+        <p class="test-label">Recent HID reports</p>
+        <ul class="trace" id="testTrace"><li>None yet.</li></ul>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Background</h2></div>
+        <p class="help">Profiles live on the controller, so games keep them even if you quit PadForge. Leave it in the tray if you want the test screen and the overclock one click away.</p>
+        <div class="opt-list">
+          <label class="opt-check"><input type="checkbox" id="setTray"><span><b>Keep running when the window is closed</b><small>The window hides and the PadForge icon stays in the system tray. Quit is on that icon's menu.</small></span></label>
+          <label class="opt-check"><input type="checkbox" id="setLogin"><span><b>Start PadForge when Windows starts</b><small>Opens in the tray when you sign in. This does not need administrator approval. The overclock driver is separate.</small></span></label>
+        </div>
       </div>
     </div>
   </section>

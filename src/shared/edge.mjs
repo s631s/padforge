@@ -136,8 +136,28 @@ function finalize(selector, b0, b1, b2) {
   return [b0, b1, b2];
 }
 
-/** Build the three write buffers for a slot from its read chunks plus the edited profile. */
-export function buildWrite(slot, edit) {
+/** 48-bit little-endian save time, milliseconds, at part 2 bytes 34–39. The controller stores this. */
+export function writeSavedAt(b2, ms) {
+  let ts = Math.max(0, Math.floor(Number(ms) || 0));
+  for (let i = 0; i < 6; i++) { b2[34 + i] = ts % 256; ts = Math.floor(ts / 256); }
+}
+
+/** A new slot has no profile id. Fill one so the controller treats the write as a real profile. */
+function ensureProfileId(b1, savedAt) {
+  for (let i = 28; i < 44; i++) if (b1[i]) return;
+  let x = (Math.floor(savedAt) || 1) >>> 0;
+  for (let i = 0; i < 16; i++) {
+    x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+    b1[28 + i] = x & 0xff;
+  }
+}
+
+/**
+ * Build the three write buffers for a slot from its read chunks plus the edited profile.
+ * An empty slot (part 0 byte 1 = 16) is a valid base: the headers below mark it in use.
+ * `savedAt` is milliseconds since epoch, written into the profile so the controller records a new save.
+ */
+export function buildWrite(slot, edit, { savedAt = Date.now() } = {}) {
   const p = validateProfile(edit);
   if (!p.label) throw new Error('Give the profile a name first');
   const [b0, b1, b2] = slot.chunks.map(c => Uint8Array.from(c));
@@ -157,6 +177,8 @@ export function buildWrite(slot, edit) {
   });
   [b2[4], b2[5]] = p.triggers[0];
   [b2[6], b2[7]] = p.triggers[1];
+  ensureProfileId(b1, savedAt);
+  writeSavedAt(b2, savedAt);
   return finalize(slot.selector, b0, b1, b2);
 }
 
@@ -193,9 +215,9 @@ function differences(want, got) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-/** Write a profile to an assigned slot, then read it back (with retries) until it matches. */
+/** Write a profile, creating the slot if it is empty, then read it back until it matches. */
 export async function writeProfile(dev, slot, edit, { attempts = 6, delayMs = 250 } = {}) {
-  if (!slot.assigned) throw new Error(`${slot.name} is empty. Create a profile there in PlayStation Accessories first`);
+  if (slot.readOnly) throw new Error(`${slot.name} is read-only on the controller`);
   const bufs = buildWrite(slot, edit);
   await sendChunks(dev, slot.selector, bufs);
   const want = decode(bufs);

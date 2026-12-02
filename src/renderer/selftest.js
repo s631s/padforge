@@ -41,6 +41,7 @@ export async function runSelfTest({ S, ctl, meter, mock, api, Edge, showView }) 
     check('reads all four profile slots', S.slots?.length === 4 && S.slots.filter(s => s.assigned).length === 2);
     check('verifies profile checksums', S.slots.filter(s => s.assigned).every(s => s.crcOk === true));
     check('loads the profile the controller is using', S.work.label === '<i>FPS</i>', S.work.label);
+    check('shows your buttons and hides the profile list', /Your buttons/.test($('#profileTitle').textContent) && !$('#extraProfiles').open && $('#slot').closest('#extraProfiles'), $('#profileTitle').textContent);
     const fps = [...$('#slot').options].find(o => o.textContent.includes('FPS'));
     check('escapes HTML in profile names', fps && fps.textContent.includes('<i>FPS</i>'), fps?.textContent);
 

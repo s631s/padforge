@@ -137,6 +137,7 @@ main { flex: 1; min-height: 0; }
 .art .face-glyph { color: #9aa6cc; }
 .art .dot-grille { fill: #c9d1e6; opacity: .35; }
 .art .view-label { fill: var(--faint); font-size: 11px; letter-spacing: 2px; font-weight: 600; }
+.art .fn-label { fill: var(--faint); font-size: 8px; font-weight: 700; letter-spacing: .4px; }
 .leader { fill: none; stroke: #c9d1e6; stroke-width: 1.15; stroke-opacity: .42; }
 .hot { fill: var(--accent); opacity: 0; transition: opacity .06s; pointer-events: none; }
 .hot.on { opacity: .9; }
@@ -163,6 +164,12 @@ main { flex: 1; min-height: 0; }
 .field.compact { margin: 6px 0 0; gap: 0; }
 .flabel { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; color: var(--muted); font-weight: 600; }
 .flabel small { font-weight: 500; color: var(--faint); font-size: 12px; }
+.fold { margin: 2px 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); }
+.fold summary { cursor: pointer; padding: 9px 12px; font-size: 12.5px; font-weight: 650; color: var(--text); }
+.fold summary:hover { color: #c5d4ff; }
+.fold[open] summary { border-bottom: 1px solid var(--border); }
+.fold .help, .fold .field { margin-left: 12px; margin-right: 12px; }
+.fold .help { margin-top: 10px; }
 .slot-note { display: flex; gap: 7px; align-items: flex-start; font-size: 12.5px; line-height: 1.4; margin: -4px 0 12px; color: var(--muted); }
 .slot-note:empty { display: none; }
 .slot-note.ok { color: #7fd8b4; } .slot-note.warn { color: var(--warn); } .slot-note.info { color: #9fb6ec; }

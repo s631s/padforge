@@ -84,7 +84,7 @@ function applySetup(id) {
   S.work.sticks = s.sticks.map(([preset, step]) => ({ preset, step, values: Edge.curveValues(preset, step) }));
   S.work.triggers = s.triggers.map(t => [...t]);
   commit();
-  toast(`${s.name} setup applied. Click Write to controller to use it.`);
+  toast(`${s.name} setup applied. Click Save to controller to use it.`);
 }
 
 function renderEditor() {
@@ -150,13 +150,22 @@ function renderSlots() {
     sel.innerHTML = `<option>${esc(why)}</option>`;
     setNote('', '');
   } else {
-    sel.innerHTML = S.slots.map(s => `<option value="${s.selector}">${esc(s.name)}  ·  ${s.assigned ? esc(s.label || 'Untitled') : 'Empty'}</option>`).join('');
+    sel.innerHTML = S.slots.map(s => {
+      const title = s.selector === Edge.LIVE_SELECTOR ? 'In use' : s.name;
+      return `<option value="${s.selector}">${esc(title)}  ·  ${s.assigned ? esc(s.label || 'Untitled') : 'Empty'}</option>`;
+    }).join('');
     sel.value = String(S.selector);
     const s = curSlot();
-    if (!s.assigned) setNote('info', 'This slot is empty. Name the profile and click Create on controller. Saving also updates Fn + Triangle, the profile the controller is using.');
-    else if (s.selector === Edge.LIVE_SELECTOR && s.crcOk) setNote('ok', 'This is the profile the controller is using. Saving changes it immediately.');
-    else if (s.crcOk) setNote('ok', 'Profile data verified. Saving also updates Fn + Triangle, the profile the controller is using, so it takes effect now.');
-    else setNote('warn', 'This profile failed PadForge’s checksum check, so its format may differ from what PadForge expects. Writing it isn’t recommended.');
+    const fold = $('#extraProfiles');
+    if (fold && s && s.selector !== Edge.LIVE_SELECTOR) fold.open = true;
+    const help = $('#profileHelp');
+    if (help) help.textContent = !s || s.selector === Edge.LIVE_SELECTOR
+      ? 'These are the buttons the controller is using. Saving changes them immediately.'
+      : 'This is an extra profile. Saving also updates the buttons the controller is using.';
+    if (!s.assigned) setNote('info', 'This extra profile is empty. Name it and click Create on controller. Saving also updates the buttons the controller is using.');
+    else if (s.crcOk === false) setNote('warn', 'This profile failed PadForge’s checksum check, so its format may differ from what PadForge expects. Writing it isn’t recommended.');
+    else if (s.selector !== Edge.LIVE_SELECTOR) setNote('ok', 'Profile data verified. Saving also updates the buttons the controller is using, so the change is active now.');
+    else setNote('', '');
   }
   renderActions();
   if (S.view === 'device') renderDevice();
@@ -230,7 +239,7 @@ $('#slot').addEventListener('change', async e => {
   const next = Number(e.target.value);
   if (next === S.selector) return;
   if (isDirty() && !(await confirmDialog({
-    title: 'Discard unsaved changes?', message: `Your edits to ${curSlot()?.name ?? 'this profile'} haven't been written to the controller.`,
+    title: 'Discard unsaved changes?', message: `Your edits haven't been written to the controller.`,
     confirmText: 'Discard changes', danger: true,
   }))) { e.target.value = String(S.selector); return; }
   S.selector = next;
@@ -252,10 +261,10 @@ async function writeToController() {
     detail: 'A backup is saved first either way. Only continue if you know this slot is fine.',
   }))) return;
   if (!(await confirmDialog({
-    title: `Write to ${s.name}?`, confirmText: 'Write profile',
+    title: s.selector === Edge.LIVE_SELECTOR ? 'Save your buttons?' : 'Save this extra profile?', confirmText: 'Save',
     message: s.selector === Edge.LIVE_SELECTOR
-      ? `"${profile.label}" will be saved onto the profile the controller is using. It takes effect immediately.`
-      : `"${profile.label}" will be saved onto Fn + Triangle, the profile the controller is using, so it takes effect immediately.`,
+      ? `"${profile.label}" will replace the buttons the controller is using. It takes effect immediately.`
+      : `"${profile.label}" will be saved, and the buttons the controller is using will be updated too.`,
     detail: 'A backup of all four slots is saved first, so you can put the old profile back with Restore backup.',
   }))) return;
   setBusy(true, 'Writing…');
@@ -274,7 +283,7 @@ async function writeToController() {
     msg(`Saved and verified. The profile the controller is using now has these buttons. ${summary}`, 'good');
     toast('Saved. It is active now.', 'success');
   } catch (e) {
-    msg(`Write failed: ${e.message}. Restore backup can put the previous profile back. The Fn button is the small button on the inside of the left grip, next to the left paddle (marked Fn on the controller picture). You only need it if this save was refused. If it keeps happening, export a problem report from the Device tab and send it in.`, 'bad');
+    msg(`Write failed: ${e.message}. Restore backup can put the previous profile back. The two Fn buttons are the small buttons just below the thumbsticks, marked Fn on the controller picture. You only need them if this save was refused. If it keeps happening, export a problem report from the Device tab and send it in.`, 'bad');
     log('error', `Write failed: ${e.message}`);
     toast('Write failed', 'error');
   } finally { setBusy(false); }

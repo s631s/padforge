@@ -40,12 +40,16 @@
     <aside class="side" aria-label="Profile settings">
       <div class="side-scroll">
         <section class="group">
-          <div class="group-head"><h2>Profile</h2><span class="badge" id="dirty">Unsaved changes</span></div>
-          <p class="help">The controller is already using one profile: <b>Fn + Triangle</b>, the default. PadForge saves onto that profile, so a change is active immediately. It does not ask you to press Fn. The other three slots are extra copies.</p>
-          <label class="field"><span class="flabel">Slot on the controller</span><select id="slot" disabled></select></label>
+          <div class="group-head"><h2 id="profileTitle">Your buttons</h2><span class="badge" id="dirty">Unsaved changes</span></div>
+          <p class="help" id="profileHelp">These are the buttons the controller is using. Saving changes them immediately.</p>
           <div class="slot-note" id="slotNote"></div>
           <label class="field"><span class="flabel">Name <small id="nameCount">0/40</small></span>
             <input type="text" id="pname" maxlength="40" spellcheck="false" autocomplete="off" placeholder="Profile name"></label>
+          <details class="fold" id="extraProfiles">
+            <summary>Advanced: extra profiles</summary>
+            <p class="help">The controller can keep three more profiles. Saving still updates the buttons it is using.</p>
+            <label class="field"><span class="flabel">Profile</span><select id="slot" disabled></select></label>
+          </details>
         </section>
 
         <section class="group">
@@ -91,7 +95,7 @@
 
         <section class="group">
           <div class="group-head"><h2>Presets on this PC</h2></div>
-          <p class="help">Save setups on your PC to reuse later or share as a file. Loading a preset only changes the editor; click Write to controller to put it on the controller.</p>
+          <p class="help">Save setups on your PC to reuse later or share as a file. Loading a preset only changes the editor; click Save to controller to put it on the controller.</p>
           <select id="preset" aria-label="Saved presets"></select>
           <div class="btn-row">
             <button class="btn sm" id="loadPreset" data-icon="download">Load</button>
@@ -114,7 +118,7 @@
         </section>
       </div>
       <div class="actionbar">
-        <button class="btn primary block" id="writeEdge" disabled>Write to controller</button>
+        <button class="btn primary block" id="writeEdge" disabled>Save to controller</button>
         <div class="msg" id="edgeMsg" role="status"></div>
       </div>
     </aside>

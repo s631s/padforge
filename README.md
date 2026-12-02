@@ -18,7 +18,7 @@
 ## Download
 
 1. Open the **[latest release](https://github.com/s631s/padforge/releases/latest)**. If that page is empty, open the latest successful run of the **Tests** workflow and download the **PadForge-windows** artifact. It contains the same two files.
-2. Download **`PadForge-1.5.2-Portable.exe`** to run it without installing, or **`PadForge-Setup-1.5.2.exe`** to add Start menu and desktop shortcuts.
+2. Download **`PadForge-1.5.3-Portable.exe`** to run it without installing, or **`PadForge-Setup-1.5.3.exe`** to add Start menu and desktop shortcuts.
 3. Double-click it. Windows SmartScreen will say *"Windows protected your PC"* because the app isn't code-signed; click **More info → Run anyway**.
 4. Plug the controller into a USB-C port with a data cable (not a charge-only cable). PadForge connects on its own.
 5. To raise the polling rate: open **Overclock**, leave the target at **1000 Hz**, click **Apply this rate**, and approve the administrator prompt. Open **Test** and read the measured rate. For 2000, 4000 or 8000 Hz, turn on **Advanced rates**, read the warning, and approve it. If Memory Integrity is on, PadForge stops and tells you how to turn it off yourself (Windows Security → Device security → Core isolation). It will not turn that off for you.
@@ -29,7 +29,7 @@ Requires Windows 10 or 11 (64-bit).
 ## Features
 
 ### Customize: profiles stored on the controller
-- Remap the D-pad, face buttons, L1/R1/L2/R2, stick presses and both back paddles. Changing a button in the picture only edits the draft. **Save to controller** writes it onto the profile the controller is already using (Fn + Triangle, the default), so it takes effect immediately. **Create on controller** fills an empty extra slot and also updates the profile in use. An empty slot does not have to be created in PlayStation Accessories first.
+- Remap the D-pad, face buttons, L1/R1/L2/R2, stick presses and both back paddles. The screen is labeled **Your buttons** and edits the profile the controller is already using, so a save takes effect immediately. The Fn + button list is under **Advanced: extra profiles**. **Create on controller** fills an empty extra profile and also updates the buttons in use. An empty profile does not have to be created in PlayStation Accessories first.
 - **Quick setups:** one click for **Competitive** (hair triggers, fast sticks), **Precision aim**, **Racing** or **Balanced**. These are real stick and trigger settings you can feel in game, and your button assignments stay the same.
 - Rename profiles, pick a stick response curve (Default, Quick, Precise, Steady, Digital, Dynamic) with a live curve chart, and set L2/R2 trigger ranges.
 - **Safe writes:**
@@ -72,7 +72,7 @@ Model, connection, battery, firmware version, a vibration test, and a live teste
 
 ## Good to know
 - Options, Touch pad, Create and PS can't be remapped. The controller keeps them fixed.
-- The picture updates as soon as you pick a button. **Save to controller** writes that onto Fn + Triangle, the profile the controller is already using, so it takes effect without pressing Fn. The Test tab's paddle check shows the button the controller is actually sending.
+- The picture updates as soon as you pick a button. **Save to controller** writes the buttons the controller is already using, so it takes effect without pressing Fn. The Test tab's paddle check shows the button the controller is actually sending.
 - Editing profiles needs a USB-C data cable. Overclocking only applies over USB, and only after you approve the administrator prompt.
 - The Edge profile format is reverse-engineered and unofficial. If a write ever misbehaves, use **Restore backup** and open an issue with the file from **Device → Export diagnostics**. It contains the raw profile data and recent log, and no personal information.
 
@@ -85,7 +85,7 @@ Model, connection, battery, firmware version, a vibration test, and a live teste
 | Antivirus deletes or blocks the file | It's a false positive that's common for unsigned apps. Restore it from quarantine or allow it, or use the installer instead of the portable file. |
 | *"Smart App Control blocked an app"* (Windows 11) | Smart App Control blocks every app that isn't code-signed and has no Run anyway button, so PadForge can't run on that PC until it's signed. |
 | Controller not found | Click **Not connecting?** in the app. It checks what Windows itself sees and tells you the cause: a charge-only cable or bad port, another app holding the controller (Steam, DSX, DS4Windows, reWASD, HidHide), or a controller PadForge doesn't support. PadForge keeps retrying, so it connects by itself once the cause is fixed. |
-| The picture changed but the game did not | Click **Save to controller**. That writes Fn + Triangle, the profile the controller is already using, so you do not press Fn. Open **Test**, press the paddle, and read **Paddle check**: a paddle saved as Square shows Square. If the save was refused, the Fn button is the small button on the inside of the left grip, next to the left paddle. |
+| The picture changed but the game did not | Click **Save to controller**. That writes the buttons the controller is already using, so you do not press Fn. Open **Test**, press the paddle, and read **Paddle check**: a paddle saved as Square shows Square. If the save was refused, the two Fn buttons are the small buttons just below the thumbsticks. |
 | Can't edit profiles | Profiles need a **DualSense Edge** on **USB**. A regular DualSense or a Bluetooth connection can't store them. |
 | Picked 2000/4000/8000 Hz but it stays at 1000 Hz | Turn on **Advanced rates** and confirm the warning. If Core isolation is on, turn Memory integrity off yourself and restart Windows, then Apply again. The **Test** tab shows the measured rate. The Edge may still be unable to produce new data that fast. **Revert to default** undoes it. |
 | Apply did nothing | Approve the one administrator prompt. PadForge restarts the controller itself. If the **Test** tab still shows the old rate, unplug the USB-C cable once and plug it back in. Close Steam or DS4Windows first if they have the controller open. Memory Integrity can stay on: PadForge installs the NoPatch driver, not the patching one. |

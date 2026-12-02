@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const { execFile } = require('child_process');
 const { summarizePnp } = require('../shared/pnp.mjs');
+const { anticheatFromTasklist } = require('../shared/anticheat.mjs');
 const { applyOverclock, revertOverclock, memoryIntegrity } = require('./overclock-win.js');
 
 const SONY_VID = 0x054c;
@@ -246,13 +247,13 @@ const serviceState = async name => {
 };
 ipcMain.handle('sys:conflicts', async () => {
   if (SELFTEST) {
-    return { apps: [{ name: 'DS4Windows' }], services: { hidusbf: 'running', HidHide: 'not-installed', ViGEmBus: 'installed' } };
+    return { apps: [{ name: 'DS4Windows' }], services: { hidusbf: 'running', HidHide: 'not-installed', ViGEmBus: 'installed' }, anticheat: [] };
   }
-  const tasks = (await run('tasklist.exe', ['/fo', 'csv', '/nh'])).toLowerCase();
-  const running = new Set([...tasks.matchAll(/^"([^"]+)"/gm)].map(m => m[1]));
+  const tasks = await run('tasklist.exe', ['/fo', 'csv', '/nh']);
+  const running = new Set([...tasks.toLowerCase().matchAll(/^"([^"]+)"/gm)].map(m => m[1]));
   const apps = CONFLICT_APPS.filter(a => a.exe.some(e => running.has(e))).map(a => ({ name: a.name }));
   const [hidusbf, HidHide, ViGEmBus] = await Promise.all(['hidusbf', 'HidHide', 'ViGEmBus'].map(serviceState));
-  return { apps, services: { hidusbf, HidHide, ViGEmBus } };
+  return { apps, services: { hidusbf, HidHide, ViGEmBus }, anticheat: anticheatFromTasklist(tasks) };
 });
 
 // What Windows itself sees (HID entries for Sony devices and game controllers). Read-only.

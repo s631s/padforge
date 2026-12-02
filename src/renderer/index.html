@@ -41,13 +41,13 @@
       <div class="side-scroll">
         <section class="group">
           <div class="group-head"><h2 id="profileTitle">Your buttons</h2><span class="badge" id="dirty">Unsaved changes</span></div>
-          <p class="help" id="profileHelp">These are the buttons the controller is using. Saving changes them immediately.</p>
+          <p class="help" id="profileHelp">Save stores these buttons on the controller. The built-in default profile stays as it is.</p>
           <div class="slot-note" id="slotNote"></div>
           <label class="field"><span class="flabel">Name <small id="nameCount">0/40</small></span>
             <input type="text" id="pname" maxlength="40" spellcheck="false" autocomplete="off" placeholder="Profile name"></label>
           <details class="fold" id="extraProfiles">
             <summary>Advanced: extra profiles</summary>
-            <p class="help">The controller can keep three more profiles. Saving still updates the buttons it is using.</p>
+            <p class="help">The controller can keep three more profiles. The built-in default cannot be changed.</p>
             <label class="field"><span class="flabel">Profile</span><select id="slot" disabled></select></label>
           </details>
         </section>
@@ -215,8 +215,9 @@
         <p class="help">Use this after a write or an overclock. It shows the controller Windows opened, the last input bytes, and the HID reports PadForge sent or read.</p>
         <dl class="kv" id="testInfo"></dl>
         <p class="test-label">Paddle check</p>
-        <p class="hint">Press a back paddle. This is the button the controller is sending. If a paddle was saved as Square, Square shows up here. If Left paddle or Right paddle shows up, the profile in use does not have that remap.</p>
+        <p class="hint">Press a back paddle. This is the button the controller is sending. A saved paddle shows up as the button you chose, such as Square.</p>
         <p class="mono" id="paddleNow">Waiting for a press.</p>
+        <p class="hint" id="paddleHint" hidden></p>
         <p class="mono" id="testRaw">—</p>
         <p class="test-label">Last overclock attempt</p>
         <p class="mono" id="testOc">No overclock attempt yet.</p>

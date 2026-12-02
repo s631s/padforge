@@ -10,6 +10,7 @@ import * as Edge from '../src/shared/edge.mjs';
 import { describePnp, summarizePnp, diagnose } from '../src/shared/pnp.mjs';
 import { classifyElevation, intervalForHz, planApply, planRevert, ratePlan, targetInstances } from '../src/shared/overclock.mjs';
 import { secondRates } from '../src/shared/rate.mjs';
+import { anticheatFromTasklist, writeFailureText } from '../src/shared/anticheat.mjs';
 
 test('describePnp reads USB and Bluetooth instance IDs and drops serial numbers', () => {
   const usb = describePnp({ InstanceId: 'HID\\VID_054C&PID_0DF2&MI_03\\7&1A2B3C4D&0&0000', Status: 'OK' });
@@ -68,6 +69,32 @@ test('default curve is the identity line', () => {
     assert.ok(v.every(x => x >= 0 && x <= 255));
     assert.equal(Edge.curveStep(p, v) !== null, true);
   }
+});
+
+test('the built-in default profile is never written', async () => {
+  const slot = Edge.SLOTS.find(s => s.selector === Edge.FIXED_SELECTOR);
+  assert.equal(slot.readOnly, true);
+  assert.equal(Edge.SAVE_SELECTOR, 0x60);
+  let sent = false;
+  await assert.rejects(
+    () => Edge.writeProfile({ sendFeatureReport() { sent = true; } }, slot, sample()),
+    /built-in default profile/,
+  );
+  assert.equal(sent, false);
+  await assert.rejects(() => Edge.restoreSlot({}, { selector: 0x63, chunks: [new Array(64).fill(1), new Array(64).fill(1), new Array(64).fill(1)] }), /built-in default profile/);
+});
+
+test('a failed save names Easy Anti-Cheat or BattlEye when one is running', () => {
+  const csv = '"EasyAntiCheat_EOS.exe","1234","Console","1","12,345 K"\n"BEService.exe","99","Services","0","1,000 K"\n"FortniteClient-Win64-Shipping.exe","50","Console","1","9 K"\n';
+  assert.deepEqual(anticheatFromTasklist(csv), ['EasyAntiCheat_EOS.exe', 'BEService.exe']);
+  assert.deepEqual(anticheatFromTasklist('"notepad.exe","1","Console","1","1 K"'), []);
+  const text = writeFailureText('Failed to write the feature report.', ['EasyAntiCheat_EOS.exe']);
+  assert.match(text, /tried the save twice/);
+  assert.match(text, /Close the game/);
+  assert.match(text, /EasyAntiCheat_EOS.exe/);
+  assert.match(writeFailureText('nope', []), /Restore backup/);
+  assert.match(Edge.switchHint({ key: 'SQUARE' }), /under the left thumbstick and tap Square once/);
+  assert.match(Edge.switchHint({ key: 'SQUARE' }), /turn it off or unplug it/);
 });
 
 test('paddle to D-pad right and paddle to Square use the controller map indexes', () => {

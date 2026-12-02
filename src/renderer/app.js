@@ -8,6 +8,7 @@ import { History } from './history.js';
 import { KEYS, WIRE, formatHex32, formatUpdateVersion } from '../shared/dualsense.mjs';
 import * as Edge from '../shared/edge.mjs';
 import { diagnose } from '../shared/pnp.mjs';
+import { writeFailureText } from '../shared/anticheat.mjs';
 import { SAFE_HZ, ADVANCED_HZ, intervalForHz } from '../shared/overclock.mjs';
 import { createMockHID } from './mock.js';
 import { runSelfTest } from './selftest.js';
@@ -125,7 +126,7 @@ function openPicker(k) {
   const cur = KEYS[S.work.map[WIRE[k]]];
   const paddle = k === 'PADL' || k === 'PADR';
   const body = document.createElement('div');
-  body.innerHTML = `${paddle ? `<div class="note warn">${icon('alert', 15)}<span>Back paddles are saved with the other buttons. Save writes the profile the controller is already using, so the paddle change is active without pressing Fn.</span></div>` : ''}
+  body.innerHTML = `${paddle ? `<div class="note warn">${icon('alert', 15)}<span>Back paddles are saved with the other buttons. After you save, hold the Fn button under the left thumbstick and tap the profile's face button once.</span></div>` : ''}
     <div class="opts">${TARGETS.map(t => `<button class="opt${cur === t ? ' sel' : ''}" data-t="${t}">${glyphIcon(t, 24)}<span>${esc(SHORT[t])}</span></button>`).join('')}</div>`;
   const m = openModal({
     title: `${NAME[k]} acts as…`, body, className: 'picker', initialFocus: '.opt.sel, .opt',
@@ -151,21 +152,23 @@ function renderSlots() {
     setNote('', '');
   } else {
     sel.innerHTML = S.slots.map(s => {
-      const title = s.selector === Edge.LIVE_SELECTOR ? 'In use' : s.name;
+      const title = s.readOnly ? 'Default (locked)' : s.name;
       return `<option value="${s.selector}">${esc(title)}  ·  ${s.assigned ? esc(s.label || 'Untitled') : 'Empty'}</option>`;
     }).join('');
     sel.value = String(S.selector);
     const s = curSlot();
     const fold = $('#extraProfiles');
-    if (fold && s && s.selector !== Edge.LIVE_SELECTOR) fold.open = true;
+    if (fold && s && s.selector !== Edge.SAVE_SELECTOR) fold.open = true;
     const help = $('#profileHelp');
-    if (help) help.textContent = !s || s.selector === Edge.LIVE_SELECTOR
-      ? 'These are the buttons the controller is using. Saving changes them immediately.'
-      : 'This is an extra profile. Saving also updates the buttons the controller is using.';
-    if (!s.assigned) setNote('info', 'This extra profile is empty. Name it and click Create on controller. Saving also updates the buttons the controller is using.');
+    if (help) help.textContent = s?.readOnly
+      ? 'This is the controller’s built-in default. It cannot be changed.'
+      : s && s.selector !== Edge.SAVE_SELECTOR
+        ? 'This is an extra profile. Saving writes only this profile.'
+        : 'Save stores these buttons on the controller. The built-in default profile stays as it is.';
+    if (s?.readOnly) setNote('info', 'The controller rejects changes to this profile. Your buttons are saved to the first custom profile.');
+    else if (!s.assigned) setNote('info', 'This extra profile is empty. Name it and click Create on controller.');
     else if (s.crcOk === false) setNote('warn', 'This profile failed PadForge’s checksum check, so its format may differ from what PadForge expects. Writing it isn’t recommended.');
-    else if (s.selector !== Edge.LIVE_SELECTOR) setNote('ok', 'Profile data verified. Saving also updates the buttons the controller is using, so the change is active now.');
-    else setNote('', '');
+    else setNote('ok', 'Profile data verified.');
   }
   renderActions();
   if (S.view === 'device') renderDevice();
@@ -175,7 +178,7 @@ function renderActions() {
   const s = curSlot(), dirty = isDirty();
   const w = $('#writeEdge');
   w.disabled = S.busy || !canOnboard() || !s || s.readOnly;
-  const writeLabel = !s?.assigned ? 'Create on controller' : s?.selector === Edge.LIVE_SELECTOR ? 'Save to controller' : 'Save to the profile in use';
+  const writeLabel = s?.readOnly ? 'Default profile is locked' : !s?.assigned ? 'Create on controller' : 'Save to controller';
   w.innerHTML = S.busy && S.busyLabel ? `<span class="spin"></span><span>${esc(S.busyLabel)}</span>` : `${icon('upload', 17)}<span>${writeLabel}</span><kbd>Ctrl+S</kbd>`;
   $('#readEdge').disabled = S.busy || !canOnboard();
   $('#restoreEdge').disabled = S.busy || !canOnboard();
@@ -199,6 +202,14 @@ function updatePaddle(p) {
   if (!el || !p) return;
   const held = [...p.buttons];
   el.textContent = held.length ? held.map(k => NAME[k] || k).join(', ') : 'No buttons held.';
+  const hint = $('#paddleHint');
+  if (!hint) return;
+  const native = held.some(k => k === 'PADL' || k === 'PADR');
+  hint.hidden = !native;
+  if (native) {
+    const slot = curSlot();
+    hint.textContent = Edge.switchHint(slot && !slot.readOnly ? slot : { key: 'SQUARE' });
+  }
 }
 
 const slotProfile = s => (s?.assigned
@@ -220,10 +231,7 @@ async function readEdge({ silent = false } = {}) {
   try {
     const slots = await Edge.readProfiles(ctl.dev);
     S.slots = slots;
-    if (!slots.some(s => s.selector === S.selector)) {
-      const live = slots.find(s => s.selector === Edge.LIVE_SELECTOR && s.assigned) || slots.find(s => s.assigned) || slots[0];
-      S.selector = live.selector;
-    }
+    if (!slots.some(s => s.selector === S.selector && !s.readOnly)) S.selector = Edge.SAVE_SELECTOR;
     S.busy = false;
     loadSlot(curSlot(), { preserve });
     if (!silent) msg(preserve ? 'Profiles reloaded. Your unsaved edits were kept.' : 'Profiles loaded from the controller.');
@@ -261,30 +269,42 @@ async function writeToController() {
     detail: 'A backup is saved first either way. Only continue if you know this slot is fine.',
   }))) return;
   if (!(await confirmDialog({
-    title: s.selector === Edge.LIVE_SELECTOR ? 'Save your buttons?' : 'Save this extra profile?', confirmText: 'Save',
-    message: s.selector === Edge.LIVE_SELECTOR
-      ? `"${profile.label}" will replace the buttons the controller is using. It takes effect immediately.`
-      : `"${profile.label}" will be saved, and the buttons the controller is using will be updated too.`,
-    detail: 'A backup of all four slots is saved first, so you can put the old profile back with Restore backup.',
+    title: 'Save your buttons?', confirmText: 'Save',
+    message: `"${profile.label}" will be stored on the controller.`,
+    detail: 'A backup of all four slots is saved first, so you can put the old profile back with Restore backup. The built-in default profile is not changed.',
   }))) return;
   setBusy(true, 'Writing…');
   try {
     const file = await api.saveBackup({ format: 'padforge-backup', when: Date.now(), firmware: ctl.firmware, slots: S.slots.map(({ selector, name, chunks }) => ({ selector, name, chunks })) });
     log('info', `Backup saved: ${file}`);
-    await Edge.writeProfile(ctl.dev, s, profile);
-    const live = S.slots.find(x => x.selector === Edge.LIVE_SELECTOR);
-    if (live && live.selector !== s.selector) {
-      await Edge.writeProfile(ctl.dev, live, { ...profile, label: live.label || profile.label });
+    let saved = false, lastError = null;
+    for (let attempt = 0; attempt < 2 && !saved; attempt++) {
+      try {
+        await Edge.writeProfile(ctl.dev, s, profile);
+        saved = true;
+      } catch (e) {
+        lastError = e;
+        if (attempt === 0) log('warn', `Write failed, trying once more: ${e.message}`);
+      }
     }
-    log('info', `Wrote "${profile.label}" to ${s.name}${live && live.selector !== s.selector ? ' and the profile in use' : ''}`);
+    if (!saved) throw lastError;
+    log('info', `Wrote "${profile.label}" to ${s.name}`);
     S.busy = false;
     await readEdge({ silent: true });
     const summary = remapSummary(profile.map);
-    msg(`Saved and verified. The profile the controller is using now has these buttons. ${summary}`, 'good');
-    toast('Saved. It is active now.', 'success');
+    const hint = Edge.switchHint(s);
+    const first = !store.get('toldSwitch', false);
+    msg(`Saved and verified. ${summary}${first ? ` ${hint}` : ''}`, 'good');
+    toast('Saved on the controller.', 'success');
+    if (first) {
+      store.set('toldSwitch', true);
+      await alertDialog({ title: 'One step on the controller', message: hint, okText: 'Got it' });
+    }
   } catch (e) {
-    msg(`Write failed: ${e.message}. Restore backup can put the previous profile back. The two Fn buttons are the small buttons just below the thumbsticks, marked Fn on the controller picture. You only need them if this save was refused. If it keeps happening, export a problem report from the Device tab and send it in.`, 'bad');
-    log('error', `Write failed: ${e.message}`);
+    let anticheat = [];
+    try { anticheat = (await api.conflicts())?.anticheat || []; } catch { /* scan is optional */ }
+    msg(writeFailureText(e.message, anticheat), 'bad');
+    log('error', `Write failed: ${e.message}${anticheat.length ? ` (anti-cheat: ${anticheat.join(', ')})` : ''}`);
     toast('Write failed', 'error');
   } finally { setBusy(false); }
 }
@@ -292,7 +312,7 @@ async function writeToController() {
 async function restoreBackup() {
   const b = await api.openBackup();
   if (!b) return;
-  const usable = (Array.isArray(b.slots) ? b.slots : []).filter(s => Edge.SLOTS.some(x => x.selector === s.selector)
+  const usable = (Array.isArray(b.slots) ? b.slots : []).filter(s => Edge.SLOTS.some(x => x.selector === s.selector && !x.readOnly)
     && Array.isArray(s.chunks) && s.chunks.length === 3 && s.chunks.every(c => Array.isArray(c) && c.length === 64) && s.chunks[0][1] !== 16);
   if (!usable.length) { await alertDialog({ title: 'Nothing to restore', message: 'That file doesn’t contain any PadForge profile backups.' }); return; }
   if (!(await confirmDialog({
@@ -882,14 +902,14 @@ function showDriverRemoval() {
 }
 
 function resetEverything() {
-  const profilesOk = canOnboard() && S.slots?.some(s => s.assigned && s.crcOk);
+  const profilesOk = canOnboard() && S.slots?.some(s => s.assigned && s.crcOk && !s.readOnly);
   const body = document.createElement('div');
   body.innerHTML = `<p>Choose what to reset. This can't be undone, except controller profiles, which are backed up first.</p>
     <div class="opt-list">
       <label class="opt-check"><input type="checkbox" id="rsSettings" checked><span><b>PadForge settings</b><small>Benchmark results, baseline, and target rate.</small></span></label>
       <label class="opt-check"><input type="checkbox" id="rsPresets"><span><b>Presets saved on this PC</b><small>Deletes every saved preset. Preset files you exported are not touched.</small></span></label>
       <label class="opt-check${profilesOk ? '' : ' disabled'}"><input type="checkbox" id="rsProfiles" ${profilesOk ? '' : 'disabled'}><span><b>Controller profiles back to default</b><small>${profilesOk
-        ? 'Every used slot gets default buttons, linear sticks and the full trigger range. Names are kept. All four slots are backed up first.'
+        ? 'Each custom profile gets default buttons, linear sticks and the full trigger range. Names are kept. The built-in default profile is left alone. All four slots are backed up first.'
         : 'Connect a DualSense Edge with a USB cable to include this.'}</small></span></label>
     </div>
     <p class="muted">To remove an overclock driver, use <b>How to remove</b> in the Fresh start list.</p>`;
@@ -919,7 +939,7 @@ async function doReset({ settings, presets, profiles }) {
     done.push('saved presets');
   }
   if (profiles && canOnboard() && S.slots) {
-    const targets = S.slots.filter(s => s.assigned && s.crcOk);
+    const targets = S.slots.filter(s => s.assigned && s.crcOk && !s.readOnly);
     setBusy(true, 'Resetting profiles…');
     try {
       await api.saveBackup({ format: 'padforge-backup', when: Date.now(), firmware: ctl.firmware, slots: S.slots.map(({ selector, name, chunks }) => ({ selector, name, chunks })) });

@@ -11,13 +11,23 @@ export const SLOTS = Object.freeze([
   { readId: 0x73, selector: 0x60, key: 'SQUARE', name: 'Fn + Square' },
   { readId: 0x76, selector: 0x61, key: 'CROSS', name: 'Fn + Cross' },
   { readId: 0x79, selector: 0x62, key: 'CIRCLE', name: 'Fn + Circle' },
-  // The controller uses this slot from the moment it turns on. The public report
-  // set can write it (0x63) but has no command that reports or changes which slot is active.
-  { readId: 0x70, selector: 0x63, key: 'TRIANGLE', name: 'Fn + Triangle', inUse: true },
+  // Sony's built-in default. Firmware 0100008b rejects feature report 0x63, and there is
+  // no HID command that reports or changes which profile the controller is using.
+  { readId: 0x70, selector: 0x63, key: 'TRIANGLE', name: 'Fn + Triangle', readOnly: true },
 ]);
 
-/** Selector of the profile the controller is using until the player changes it on the controller. */
-export const LIVE_SELECTOR = 0x63;
+/** Write target for Your buttons: the first custom profile. The built-in default is never written. */
+export const SAVE_SELECTOR = 0x60;
+/** Built-in default profile. The controller rejects writes to this report. */
+export const FIXED_SELECTOR = 0x63;
+
+const FACE = { SQUARE: 'Square', CROSS: 'Cross', CIRCLE: 'Circle' };
+
+/** How to select a saved custom profile. Does not claim the choice survives unplug or power-off. */
+export function switchHint(slot) {
+  const face = FACE[slot?.key] || 'Square';
+  return `Hold the small Fn button under the left thumbstick and tap ${face} once. The controller keeps using these buttons after that, so you only need to do it once while it stays on. If you turn it off or unplug it and the old buttons come back, do this once more.`;
+}
 
 /** Stick response presets: [name, modifier byte, 6 x [initial, step]]. The 6 values are three (x, y) curve points. */
 export const CURVES = Object.freeze([
@@ -222,7 +232,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /** Write a profile, creating the slot if it is empty, then read it back until it matches. */
 export async function writeProfile(dev, slot, edit, { attempts = 6, delayMs = 250 } = {}) {
-  if (slot.readOnly) throw new Error(`${slot.name} is read-only on the controller`);
+  if (slot.readOnly || slot.selector === FIXED_SELECTOR) throw new Error('The controller rejects changes to its built-in default profile.');
   const bufs = buildWrite(slot, edit);
   await sendChunks(dev, slot.selector, bufs);
   const want = decode(bufs);
@@ -241,5 +251,6 @@ export async function restoreSlot(dev, saved) {
   if (saved.chunks[0][1] === 16) throw new Error('Backup slot is empty');
   const slot = SLOTS.find(s => s.selector === saved.selector);
   if (!slot) throw new Error('Unknown slot in backup');
+  if (slot.readOnly || slot.selector === FIXED_SELECTOR) throw new Error('The controller rejects changes to its built-in default profile.');
   await sendChunks(dev, slot.selector, finalize(slot.selector, ...saved.chunks.map(c => Uint8Array.from(c))));
 }

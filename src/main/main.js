@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, nativeImage, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -170,6 +170,12 @@ ipcMain.handle('backup:open', async () => {
 ipcMain.handle('backup:folder', () => { fs.mkdirSync(data('edge-backups'), { recursive: true }); return shell.openPath(data('edge-backups')); });
 
 // Diagnostics
+ipcMain.handle('diag:copy', () => {
+  const text = tailLog(400).join('\n') || 'PadForge log is empty.';
+  clipboard.writeText(text);
+  log('info', 'Copied diagnostics to the clipboard');
+  return true;
+});
 ipcMain.handle('diag:save', async (_e, payload) => {
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
   const r = await dialog.showSaveDialog(win, {
@@ -198,17 +204,24 @@ ipcMain.handle('settings:update', (_e, patch) => {
   return { ...settings };
 });
 ipcMain.handle('oc:memoryIntegrity', () => memoryIntegrity());
+function focusForAdminPrompt() {
+  if (!win || win.isDestroyed()) return;
+  if (!win.isVisible()) win.show();
+  win.focus();
+}
 ipcMain.handle('oc:apply', async (_e, req) => {
   const hz = Number(req?.hz), pid = req?.pid;
   log('info', `Overclock apply requested: ${hz} Hz pid ${pid}`);
+  focusForAdminPrompt();
   const result = await applyOverclock({ hz, pid });
-  log(result.ok ? 'info' : 'warn', `Overclock apply: ${result.message}`);
+  log(result.ok ? 'info' : 'warn', `Overclock apply${result.code ? ` [${result.code}]` : ''}: ${result.message}`);
   return result;
 });
 ipcMain.handle('oc:revert', async (_e, req) => {
   log('info', `Overclock revert requested pid ${req?.pid}`);
+  focusForAdminPrompt();
   const result = await revertOverclock({ pid: req?.pid });
-  log(result.ok ? 'info' : 'warn', `Overclock revert: ${result.message}`);
+  log(result.ok ? 'info' : 'warn', `Overclock revert${result.code ? ` [${result.code}]` : ''}: ${result.message}`);
   return result;
 });
 ipcMain.handle('oc:status', () => new Promise(resolve => {

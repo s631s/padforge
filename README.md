@@ -18,7 +18,7 @@
 ## Download
 
 1. Open the **[latest release](https://github.com/s631s/padforge/releases/latest)**. If that page is empty, open the latest successful run of the **Tests** workflow and download the **PadForge-windows** artifact. It contains the same two files.
-2. Download **`PadForge-1.5.0-Portable.exe`** to run it without installing, or **`PadForge-Setup-1.5.0.exe`** to add Start menu and desktop shortcuts.
+2. Download **`PadForge-1.5.1-Portable.exe`** to run it without installing, or **`PadForge-Setup-1.5.1.exe`** to add Start menu and desktop shortcuts.
 3. Double-click it. Windows SmartScreen will say *"Windows protected your PC"* because the app isn't code-signed; click **More info → Run anyway**.
 4. Plug the controller into a USB-C port with a data cable (not a charge-only cable). PadForge connects on its own.
 5. To raise the polling rate: open **Overclock**, leave the target at **1000 Hz**, click **Apply this rate**, and approve the administrator prompt. Open **Test** and read the measured rate. For 2000, 4000 or 8000 Hz, turn on **Advanced rates**, read the warning, and approve it. If Memory Integrity is on, PadForge stops and tells you how to turn it off yourself (Windows Security → Device security → Core isolation). It will not turn that off for you.

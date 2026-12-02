@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import * as DS from '../src/shared/dualsense.mjs';
 import * as Edge from '../src/shared/edge.mjs';
 import { describePnp, summarizePnp, diagnose } from '../src/shared/pnp.mjs';
-import { intervalForHz, planApply, planRevert, ratePlan, targetInstances } from '../src/shared/overclock.mjs';
+import { classifyElevation, intervalForHz, planApply, planRevert, ratePlan, targetInstances } from '../src/shared/overclock.mjs';
 import { secondRates } from '../src/shared/rate.mjs';
 
 test('describePnp reads USB and Bluetooth instance IDs and drops serial numbers', () => {
@@ -284,6 +284,21 @@ test('polling min/avg/max uses complete seconds and ignores the second still fil
   assert.equal(warm.min, 80);
   assert.equal(warm.max, 80);
   assert.equal(secondRates([], { seconds: 5, now: 1000 }), null);
+});
+
+test('elevation failures are not reported as a dismissed prompt', () => {
+  const declined = classifyElevation({ code: 1223, stderr: 'The operation was canceled by the user.' });
+  assert.equal(declined.code, 'uac-declined');
+  assert.match(declined.message, /closed the administrator prompt/);
+  assert.doesNotMatch(declined.message, /could not open/);
+  const launched = classifyElevation({ code: 1, stderr: 'Start-Process : Parameter set cannot be resolved.' });
+  assert.equal(launched.code, 'uac-launch-failed');
+  assert.match(launched.message, /could not open the administrator prompt/);
+  assert.match(launched.message, /Parameter set cannot be resolved/);
+  assert.doesNotMatch(launched.message, /dismissed/);
+  const empty = classifyElevation({ code: 1, stdout: '', stderr: '' });
+  assert.equal(empty.code, 'uac-launch-failed');
+  assert.match(empty.message, /Exit code 1/);
 });
 
 test('the bundled NoPatch driver matches its published checksum', () => {

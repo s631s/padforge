@@ -701,6 +701,8 @@ function renderTest() {
   ] : [['Controller', 'Not connected']];
   $('#testInfo').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
   $('#testRaw').textContent = ctl.lastRaw ? `report 0x${ctl.lastRaw.id.toString(16)}  ${ctl.lastRaw.hex}` : '—';
+  const oc = $('#testOc');
+  if (oc) oc.textContent = S.lastOc || 'No overclock attempt yet.';
   $('#testTrace').innerHTML = S.trace.length
     ? S.trace.map(t => `<li>${esc(new Date(t.at).toLocaleTimeString())}  ${esc(t.dir)} ${esc(t.kind)} 0x${t.id.toString(16)}  ${t.bytes} bytes${t.error ? `  FAILED ${esc(t.error)}` : ''}</li>`).join('')
     : '<li>None yet. A profile read or write will show up here.</li>';
@@ -765,7 +767,9 @@ async function applyRate() {
     if (ctl.connected) { try { await ctl.release(); } catch (e) { log('warn', `Release before overclock failed: ${e.message}`); } }
     result = await api.applyRate({ hz, pid });
   } finally { ctl.hold = false; }
-  log(result.ok ? 'info' : 'warn', `Apply ${hz} Hz: ${result.message}`);
+  S.lastOc = `${new Date().toLocaleTimeString()}  ${result.ok ? 'ok' : 'failed'}${result.code ? ` [${result.code}]` : ''}  ${result.message || ''}`;
+  log(result.ok ? 'info' : 'warn', `Apply ${hz} Hz: ${S.lastOc}`);
+  if (S.view === 'test') renderTest();
   if (!result.ok && (result.code === 'memory-integrity' || /Memory Integrity/i.test(result.message || ''))) {
     toast('Memory Integrity blocked the high-rate driver', 'error', 7000);
     await alertDialog({ title: 'Turn off Memory Integrity, then try again', message: result.message });
@@ -800,7 +804,9 @@ async function revertRate() {
     if (ctl.connected) { try { await ctl.release(); } catch (e) { log('warn', `Release before revert failed: ${e.message}`); } }
     result = await api.revertRate({ pid });
   } finally { ctl.hold = false; }
-  log(result.ok ? 'info' : 'warn', `Revert rate: ${result.message}`);
+  S.lastOc = `${new Date().toLocaleTimeString()}  ${result.ok ? 'ok' : 'failed'}${result.code ? ` [${result.code}]` : ''}  ${result.message || ''}`;
+  log(result.ok ? 'info' : 'warn', `Revert rate: ${S.lastOc}`);
+  if (S.view === 'test') renderTest();
   toast(result.ok ? 'Reverted. Check the Test tab.' : result.message, result.ok ? 'success' : 'error', 6000);
   await alertDialog({ title: result.ok ? 'Controller set back to its own rate' : 'Nothing was reverted', message: result.message });
   setTimeout(() => ctl.connect(false).catch(() => {}), 1200);
@@ -1010,6 +1016,10 @@ function syncAdvanced() {
   store.set('target', Number($('#target').value));
 }
 $('#advRates').onchange = () => { syncAdvanced(); S.ocAtTarget = null; };
+$('#copyDiag').onclick = async () => {
+  try { await api.copyDiagnostics(); toast('Diagnostics copied', 'success'); }
+  catch (e) { toast(`Couldn't copy diagnostics: ${e.message}`, 'error'); }
+};
 $('#target').onchange = e => { store.set('target', Number(e.target.value)); S.ocAtTarget = null; renderOcGuide(); };
 $('#ocApply').onclick = () => applyRate();
 $('#ocRevert').onclick = () => revertRate();

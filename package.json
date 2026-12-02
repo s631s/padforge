@@ -1,7 +1,7 @@
 {
   "name": "padforge",
   "productName": "PadForge",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "DualSense Edge profile editor, button remapper and polling-rate tool",
   "author": "PadForge",
   "license": "MIT",

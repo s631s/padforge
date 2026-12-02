@@ -91,6 +91,28 @@ export function planApply(instanceIds, hz) {
   return { action: 'apply', ...plan, instances: targets.map(t => t.instanceId) };
 }
 
+/** Turn an elevation attempt into a message that does not call a failed launch a dismissed prompt. */
+export function classifyElevation({ code = null, stdout = '', stderr = '', logText = '' } = {}) {
+  const raw = [stdout, stderr, logText].map(s => String(s || '')
+    .replace(/<S[^>]*>([^<]*)<\/S>/gi, '$1 ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/#<\s*CLIXML/gi, ' '))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 900);
+  const declined = Number(code) === 1223 || /cancell?ed by the user/i.test(raw) || /\b1223\b/.test(raw);
+  if (declined) {
+    return { ok: false, code: 'uac-declined', message: 'You closed the administrator prompt. Nothing was changed.' };
+  }
+  const detail = raw ? ` Windows said: ${raw}` : ` Exit code ${code == null ? 'unknown' : code}.`;
+  return {
+    ok: false,
+    code: 'uac-launch-failed',
+    message: `PadForge could not open the administrator prompt. Nothing was changed.${detail}`,
+  };
+}
+
 export function planRevert(instanceIds) {
   const instances = (Array.isArray(instanceIds) ? instanceIds : [instanceIds]).map(id => {
     if (!INSTANCE.test(String(id))) throw new Error('Refusing to change a device that is not a DualSense or DualSense Edge on USB.');

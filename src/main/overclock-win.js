@@ -2,12 +2,12 @@
 // Nothing here runs unless the user confirms, and the registry edit itself runs
 // only after Windows shows the administrator prompt. The patching hidusbf build
 // (the one that rewrites USB host drivers in memory) is never installed.
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { planApply, planRevert, ratePlan, targetInstances } = require('../shared/overclock.mjs');
+const { planApply, planRevert, ratePlan, targetInstances, classifyElevation } = require('../shared/overclock.mjs');
 
 const SCRIPT = String.raw`
 param([Parameter(Mandatory)][string]$Job, [Parameter(Mandatory)][string]$Result)
@@ -245,25 +245,83 @@ async function memoryIntegrity() {
   return { on: enabled || running, enabled, running };
 }
 
+function psQuote(s) { return `'${String(s).replace(/'/g, "''")}'`; }
+
+function powershellExe() {
+  const root = process.env.SystemRoot || 'C:\\Windows';
+  return path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
+// Ask Windows for an administrator token with ShellExecute "runas".
+// The launcher must NOT be started with windowsHide, and the elevated process must NOT
+// use -WindowStyle Hidden. Either of those makes Windows skip the UAC dialog and return
+// immediately, which used to be reported as "you dismissed the prompt".
 function elevate(job) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'padforge-oc-'));
   const script = path.join(dir, 'apply.ps1');
   const jobPath = path.join(dir, 'job.json');
   const resultPath = path.join(dir, 'result.json');
+  const launchLog = path.join(dir, 'launch.log');
+  const launcher = path.join(dir, 'launch.ps1');
   fs.writeFileSync(script, SCRIPT, 'utf8');
   fs.writeFileSync(jobPath, JSON.stringify(job), 'utf8');
-  const argList = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Job', jobPath, '-Result', resultPath]
-    .map(a => `'${String(a).replace(/'/g, "''")}'`).join(',');
-  const command = `Start-Process -FilePath powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList ${argList}`;
+  const ps = powershellExe();
+  fs.writeFileSync(launcher, `
+$ErrorActionPreference = 'Stop'
+$log = ${psQuote(launchLog)}
+function Note([string]$m) { Add-Content -LiteralPath $log -Value $m -Encoding utf8 }
+try {
+  Note 'requesting administrator approval'
+  $p = Start-Process -FilePath ${psQuote(ps)} -Verb RunAs -PassThru -Wait -ArgumentList @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ${psQuote(script)},
+    '-Job', ${psQuote(jobPath)}, '-Result', ${psQuote(resultPath)}
+  )
+  if ($null -eq $p) { Note 'Start-Process returned no process'; exit 1223 }
+  Note ('elevated exit ' + $p.ExitCode)
+  exit [int]$p.ExitCode
+} catch {
+  Note $_.Exception.ToString()
+  if ($_.Exception.Message -match 'cancell?ed by the user') { exit 1223 }
+  exit 1
+}
+`, 'utf8');
   return new Promise(resolve => {
-    execFile('powershell.exe', ['-NoProfile', '-Command', command], { windowsHide: true, timeout: 180000 }, (err, stdout, stderr) => {
-      let result = null;
-      try { result = JSON.parse(fs.readFileSync(resultPath, 'utf8')); } catch { /* cancelled, or the script did not write */ }
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* temp dir */ }
-      if (result) return resolve(result);
-      const text = `${stderr || ''} ${stdout || ''} ${err?.message || ''}`;
-      if (/cancel/i.test(text)) return resolve({ ok: false, message: 'Administrator approval was cancelled. Nothing was changed.' });
-      resolve({ ok: false, message: 'Windows did not finish the change. Nothing may have been changed. If you dismissed the administrator prompt, that is why.' });
+      resolve(value);
+    };
+    let child;
+    try {
+      child = spawn(ps, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', launcher], {
+        windowsHide: false,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      return finish(classifyElevation({ code: null, stderr: err.message }));
+    }
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch { /* already gone */ }
+      finish({ ok: false, code: 'uac-launch-failed', message: 'The administrator prompt was not answered in time. Nothing was changed.' });
+    }, 180000);
+    child.stdout.on('data', d => { stdout += d; });
+    child.stderr.on('data', d => { stderr += d; });
+    child.on('error', err => {
+      clearTimeout(timer);
+      finish(classifyElevation({ code: null, stderr: err.message, stdout, logText: '' }));
+    });
+    child.on('close', code => {
+      clearTimeout(timer);
+      let result = null;
+      let logText = '';
+      try { result = JSON.parse(fs.readFileSync(resultPath, 'utf8')); } catch { /* script never wrote a result */ }
+      try { logText = fs.readFileSync(launchLog, 'utf8'); } catch { /* no launcher log */ }
+      if (result && typeof result.ok === 'boolean') return finish(result);
+      finish(classifyElevation({ code, stdout, stderr, logText }));
     });
   });
 }
